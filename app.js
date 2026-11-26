@@ -44,7 +44,10 @@
   }
   const etoiles = (k) => `<span class="etoiles" aria-label="${k} étoile${k > 1 ? "s" : ""} sur 3">${"★".repeat(k)}<span class="vide">${"★".repeat(3 - k)}</span></span>`;
   const scoreChap = (ch) => ch.competences.reduce((a, c) => a + stats(c.id).score, 0) / ch.competences.length;
-  const scorePb = () => D.problemes.reduce((a, p) => a + ((etat.pb[p.id] || {}).meilleur || 0), 0) / D.problemes.length;
+  const FAMILLES = { pythagore: "Pythagore et calcul numérique", fonctions: "Fonctions", calcul: "Relatifs, fractions, puissances" };
+  // pour le niveau : le meilleur score obtenu dans chaque famille de problèmes
+  const scorePb = () => Object.keys(FAMILLES).reduce((a, f) =>
+    a + Math.max(0, ...D.problemes.filter((p) => p.famille === f).map((p) => (etat.pb[p.id] || {}).meilleur || 0)), 0) / Object.keys(FAMILLES).length;
   function scoreGroupe(g) {
     const chs = D.programme.filter((c) => c.groupe === g);
     return chs.reduce((a, c) => a + scoreChap(c), 0) / chs.length;
@@ -250,14 +253,18 @@
 
   // ------------------------------------------------------------ problèmes
   function problemes() {
-    vue.innerHTML = `<p><a href="#accueil">← Accueil</a></p><h1>Problèmes</h1><p class="sous">Fais chaque question sur une feuille, comme au contrôle. Le site vérifie tes résultats,
-      t'aide à rédiger, puis te montre une rédaction modèle. Chaque problème existe en plusieurs versions : les nombres changent.</p>` +
-      D.problemes.map((p) => {
+    let h = `<p><a href="#accueil">← Accueil</a></p><h1>Problèmes</h1><p class="sous">Fais chaque question sur une feuille, comme au contrôle. Le site vérifie tes résultats,
+      t'aide à rédiger, puis te montre une rédaction modèle. Chaque famille a trois problèmes de structures différentes, et chaque problème
+      existe en plusieurs versions : les nombres changent.</p>`;
+    for (const f of Object.keys(FAMILLES)) {
+      h += `<h2>${FAMILLES[f]}</h2>` + D.problemes.filter((p) => p.famille === f).map((p) => {
         const e = etat.pb[p.id] || {};
         return `<a class="carte chap" href="#probleme/${p.id}"><div class="ligne"><b>${p.titre}</b>
           <span class="sous">${e.meilleur !== undefined ? "Meilleur : " + Math.round(e.meilleur * 100) + " %" : "À faire"}</span></div>
           <small class="sous">${p.chapitres.join(" · ")}</small>${jauge(e.meilleur || 0)}</a>`;
       }).join("");
+    }
+    vue.innerHTML = h;
   }
 
   function probleme(id) {
