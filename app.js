@@ -26,6 +26,49 @@
   const fracHTML = (a, b) => b === 1 ? fmt(a) : `${a < 0 ? "−" : ""}<span class="frac"><span>${Math.abs(a)}</span><span>${b}</span></span>`;
   const proche = (a, b, tol) => Math.abs(a - b) <= (tol || 0) + 1e-9;
 
+  // ------------------------------------------------------------ expressions littérales (« 3x − 2(x + 1) »)
+  function normaliser(s, lettre) {
+    return String(s).toLowerCase().replace(/\s/g, "").replace(/[−–]/g, "-").replace(/[×·]/g, "*").replace(/÷/g, "/")
+      .replace(/,/g, ".").replace(/²/g, "^2").replace(/³/g, "^3")
+      // multiplication implicite : 3x, 2(, )(, x(, )x
+      .replace(new RegExp(`(\\d|\\)|${lettre})(?=${lettre}|\\()`, "g"), "$1*")
+      .replace(new RegExp(`\\)(?=\\d)`, "g"), ")*");
+  }
+  function evaluer(s, lettre, x) {   // analyse descendante : + − × ÷ ^ parenthèses ; renvoie null si l'écriture est invalide
+    let i = 0;
+    const voir = () => s[i];
+    function expr() { let v = terme(); while (voir() === "+" || voir() === "-") { const o = s[i++]; const w = terme(); v = o === "+" ? v + w : v - w; } return v; }
+    function terme() { let v = facteur(); while (voir() === "*" || voir() === "/") { const o = s[i++]; const w = facteur(); v = o === "*" ? v * w : v / w; } return v; }
+    function facteur() { if (voir() === "-") { i++; return -facteur(); } if (voir() === "+") { i++; return facteur(); } return puissance(); }
+    function puissance() { const b = atome(); if (voir() === "^") { i++; return Math.pow(b, facteur()); } return b; }
+    function atome() {
+      if (voir() === "(") { i++; const v = expr(); if (s[i++] !== ")") throw 0; return v; }
+      if (voir() === lettre) { i++; return x; }
+      const m = s.slice(i).match(/^\d+(\.\d+)?/); if (!m) throw 0; i += m[0].length; return parseFloat(m[0]);
+    }
+    try { const v = expr(); return i === s.length && isFinite(v) ? v : null; } catch (e) { return null; }
+  }
+  function memeExpression(a, b, lettre) {   // égalité testée en plusieurs valeurs
+    for (const x of [-2.3, 0.7, 1.9, 3.4]) {
+      const va = evaluer(a, lettre, x), vb = evaluer(b, lettre, x);
+      if (va === null || vb === null || Math.abs(va - vb) > 1e-6 * Math.max(1, Math.abs(vb))) return false;
+    }
+    return true;
+  }
+  function estReduite(s, lettre) {   // pas de parenthèse, un seul terme par degré
+    if (/[()]/.test(s)) return false;
+    const termes = s.replace(/(?!^)([+-])/g, "|$1").split("|").filter((t) => t !== "");
+    const vus = new Set();
+    for (const t of termes) {
+      let d = 0;
+      const re = new RegExp(`${lettre}(\\^(\\d+))?`, "g"); let m;
+      while ((m = re.exec(t))) d += m[2] ? +m[2] : 1;
+      if (vus.has(d)) return false;
+      vus.add(d);
+    }
+    return true;
+  }
+
   // ------------------------------------------------------------ maîtrise
   const toutesComp = () => D.programme.flatMap((ch) => ch.competences.map((c) => Object.assign({ chap: ch }, c)));
   const comp = (cid) => toutesComp().find((c) => c.id === cid);
@@ -80,6 +123,8 @@
     if (s.type === "exposant") h = `<span class="puiss">${esc(s.base)}<input inputmode="numeric" autocomplete="off" aria-label="exposant"></span>`;
     if (s.type === "scientifique") h = `<input inputmode="decimal" autocomplete="off" aria-label="premier nombre" class="court"> × 10<input inputmode="numeric" autocomplete="off" aria-label="exposant" class="exp">`;
     if (s.type === "liste") h = `<input autocomplete="off" aria-label="tes réponses" placeholder="ex. 2 ; 5"> <small class="sous">sépare les nombres par un point-virgule</small>`;
+    if (s.type === "expression") h = `<input class="long" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="ton expression" placeholder="ex. 3${s.lettre} − 5">
+      <small class="sous">écris ${s.lettre}² pour « ${s.lettre} au carré » (ou ${s.lettre}^2)</small>`;
     return `<div class="saisie">${h}<button class="btn" data-ok>Valider</button></div>`;
   }
   // renvoie {ok, valeurs, note}
@@ -99,6 +144,16 @@
       const egal = proche(m * Math.pow(10, e), s.mantisse * Math.pow(10, s.exposant), Math.abs(s.mantisse * Math.pow(10, s.exposant)) * 1e-9);
       return { ok: egal && m >= 1 && m < 10, sci: [m, e], note: egal && !(m >= 1 && m < 10) ? "Ton nombre est égal au résultat, mais ce n'est pas une écriture scientifique : le premier nombre doit être compris entre 1 et 10." : "" };
     }
+    if (s.type === "expression") {
+      const t = normaliser(vals[0], s.lettre);
+      if (evaluer(t, s.lettre, 1.3) === null) {
+        const autre = t.replace(new RegExp(s.lettre, "g"), "").match(/[a-z]/);
+        return { ok: false, note: autre ? `Utilise la lettre ${s.lettre} de l'énoncé.` : `Je n'arrive pas à lire ton expression : vérifie l'écriture (par exemple 3${s.lettre} − 5).` };
+      }
+      const egal = memeExpression(t, s.attendu.replace(/\s/g, ""), s.lettre);
+      const red = estReduite(t, s.lettre);
+      return { ok: egal && red, expr: t, note: egal && !red ? "Ton expression est bien égale au résultat, mais elle n'est pas réduite : regroupe les termes de même nature et enlève les parenthèses." : "" };
+    }
     if (s.type === "liste") {
       const xs = vals[0].split(/[;]|\bet\b/).map((t) => lireNombre(t)).filter((x) => x !== null).sort((a, b) => a - b);
       const v = s.valeurs.slice().sort((a, b) => a - b);
@@ -107,6 +162,7 @@
   }
   function erreurType(q, r) {
     for (const [v, msg] of q.erreurs || []) {
+      if (typeof v === "string") { if (r.expr && memeExpression(r.expr, v, q.saisie.lettre)) return msg; continue; }
       if (Array.isArray(v)) {
         if (r.frac && proche(r.frac[0] * v[1], v[0] * r.frac[1])) return msg;
         if (r.sci && proche(r.sci[0], v[0]) && r.sci[1] === v[1]) return msg;
@@ -121,6 +177,7 @@
     if (s.type === "scientifique") return `${fmt(s.mantisse)} × 10<sup>${fmt(s.exposant)}</sup>`;
     if (s.type === "liste") return s.valeurs.map(fmt).join(" et ");
     if (s.type === "choix") return s.options[s.juste];
+    if (s.type === "expression") return s.affichage;
   }
   function poser(q, zone, fini) {
     zone.innerHTML = `<div class="carte">${q.figure ? `<div class="figure">${q.figure}</div>` : ""}<div class="question">${q.enonce}</div>
