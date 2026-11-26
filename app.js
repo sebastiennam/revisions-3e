@@ -4,35 +4,31 @@
   "use strict";
   const D = window.DONNEES;
   const vue = document.getElementById("vue");
-  const CLE = "revisions3e-v1";
-  const NB_SERIE = 10;
+  const CLE = "revisions3e-v2";
 
   // ------------------------------------------------------------ état sauvegardé
-  function lire() {
-    try { return JSON.parse(localStorage.getItem(CLE)) || {}; } catch (e) { return {}; }
-  }
+  function lire() { try { return JSON.parse(localStorage.getItem(CLE)) || {}; } catch (e) { return {}; } }
   let etat = Object.assign({ comp: {}, pb: {}, vues: {} }, lire());
   function sauver() { try { localStorage.setItem(CLE, JSON.stringify(etat)); } catch (e) { /* navigation privée */ } }
 
   // ------------------------------------------------------------ outils
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  function fractions(html) {
-    return html
-      .replace(/⟦([^|⟧]*)\|([^⟧]*)⟧/g, '<span class="frac"><span>$1</span><span>$2</span></span>')
-      .replace(/(^|[^\d,\w])(−?\d+)\/(\d+)(?![\d,])/g, '$1<span class="frac"><span>$2</span><span>$3</span></span>');
-  }
-  const txt = (s) => fractions(esc(s));        // texte venant de la banque
-  const riche = (s) => fractions(s);           // HTML écrit par le constructeur (problèmes)
   const melange = (t) => { const a = t.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-  function nombre(s) {
-    s = String(s).trim().replace(/\s/g, "").replace(/−/g, "-").replace(",", ".");
+  const hasard = (t) => t[Math.floor(Math.random() * t.length)];
+  function lireNombre(s) {
+    s = String(s).trim().replace(/\s/g, "").replace(/[−–]/g, "-").replace(",", ".");
+    const f = s.match(/^(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)$/);
+    if (f) return +f[2] === 0 ? null : parseFloat(f[1]) / parseFloat(f[2]);
     if (!/^-?\d*\.?\d+$/.test(s)) return null;
     return parseFloat(s);
   }
-  const fmt = (x) => String(Math.round(x * 1000) / 1000).replace(".", ",").replace("-", "−");
+  const fmt = (x) => String(Math.round(x * 10000) / 10000).replace(".", ",").replace("-", "−");
+  const fracHTML = (a, b) => b === 1 ? fmt(a) : `${a < 0 ? "−" : ""}<span class="frac"><span>${Math.abs(a)}</span><span>${b}</span></span>`;
+  const proche = (a, b, tol) => Math.abs(a - b) <= (tol || 0) + 1e-9;
 
   // ------------------------------------------------------------ maîtrise
   const toutesComp = () => D.programme.flatMap((ch) => ch.competences.map((c) => Object.assign({ chap: ch }, c)));
+  const comp = (cid) => toutesComp().find((c) => c.id === cid);
   function stats(cid) {
     const h = etat.comp[cid] || [];
     const d = h.slice(-10);
@@ -47,14 +43,8 @@
     return { cls: "p3", nom: "Acquis", etoiles: 3 };
   }
   const etoiles = (k) => `<span class="etoiles" aria-label="${k} étoile${k > 1 ? "s" : ""} sur 3">${"★".repeat(k)}<span class="vide">${"★".repeat(3 - k)}</span></span>`;
-  function scoreChap(ch) {
-    const s = ch.competences.map((c) => stats(c.id).score);
-    return s.reduce((a, b) => a + b, 0) / s.length;
-  }
-  function scorePb() {
-    const ids = D.problemes.map((p) => p.id);
-    return ids.reduce((a, id) => a + ((etat.pb[id] || {}).meilleur || 0), 0) / ids.length;
-  }
+  const scoreChap = (ch) => ch.competences.reduce((a, c) => a + stats(c.id).score, 0) / ch.competences.length;
+  const scorePb = () => D.problemes.reduce((a, p) => a + ((etat.pb[p.id] || {}).meilleur || 0), 0) / D.problemes.length;
   function scoreGroupe(g) {
     const chs = D.programme.filter((c) => c.groupe === g);
     return chs.reduce((a, c) => a + scoreChap(c), 0) / chs.length;
@@ -62,142 +52,205 @@
   const NIVEAUX = [[0, "Échauffement"], [0.2, "Apprenti"], [0.4, "Confirmé"], [0.6, "Expert"], [0.8, "Prêt pour le contrôle !"]];
   const nomNiveau = (x) => NIVEAUX.filter((n) => x >= n[0]).pop()[1];
   const jauge = (x) => `<div class="jauge" role="progressbar" aria-valuenow="${Math.round(x * 100)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Math.round(x * 100)}%"></span></div>`;
+  function noter(cid, ok) {
+    (etat.comp[cid] = etat.comp[cid] || []).push(ok ? 1 : 0);
+    etat.comp[cid] = etat.comp[cid].slice(-30);
+    sauver();
+  }
+  function tirerDans(cid, deja) {
+    const pool = D.questions[cid] || [];
+    const vues = new Set(etat.vues[cid] || []);
+    let cand = pool.filter((q) => !vues.has(q.enonce) && !deja.includes(q));
+    if (!cand.length) { cand = pool.filter((q) => !deja.includes(q)); etat.vues[cid] = []; }
+    const q = hasard(cand);
+    (etat.vues[cid] = etat.vues[cid] || []).push(q.enonce);
+    etat.vues[cid] = etat.vues[cid].slice(-20);
+    return q;
+  }
+
+  // ------------------------------------------------------------ une question d'automatisme
+  function champ(s) {
+    if (s.type === "choix") return `<div class="choix">${s.options.map((o, j) => `<button data-j="${j}">${o}</button>`).join("")}</div>`;
+    let h = "";
+    if (s.type === "nombre") h = `<input inputmode="decimal" autocomplete="off" aria-label="ta réponse"> ${s.unite || ""}`;
+    if (s.type === "fraction") h = `<span class="frac-saisie"><input inputmode="numeric" autocomplete="off" aria-label="numérateur"><input inputmode="numeric" autocomplete="off" aria-label="dénominateur"></span>`;
+    if (s.type === "exposant") h = `<span class="puiss">${esc(s.base)}<input inputmode="numeric" autocomplete="off" aria-label="exposant"></span>`;
+    if (s.type === "scientifique") h = `<input inputmode="decimal" autocomplete="off" aria-label="premier nombre" class="court"> × 10<input inputmode="numeric" autocomplete="off" aria-label="exposant" class="exp">`;
+    if (s.type === "liste") h = `<input autocomplete="off" aria-label="tes réponses" placeholder="ex. 2 ; 5"> <small class="sous">sépare les nombres par un point-virgule</small>`;
+    return `<div class="saisie">${h}<button class="btn" data-ok>Valider</button></div>`;
+  }
+  // renvoie {ok, valeurs, note}
+  function juger(s, vals) {
+    if (s.type === "nombre") { const x = lireNombre(vals[0]); return { ok: x !== null && proche(x, s.valeur, s.tolerance), x }; }
+    if (s.type === "exposant") { const x = lireNombre(vals[0]); return { ok: x !== null && x === s.valeur, x }; }
+    if (s.type === "fraction") {
+      const a = lireNombre(vals[0]), b = vals[1].trim() === "" ? 1 : lireNombre(vals[1]);
+      if (a === null || b === null || b === 0) return { ok: false };
+      const egal = proche(a * s.den, s.num * b);
+      const irr = egal && Math.abs(b) === s.den;
+      return { ok: irr, frac: [a, b], note: egal && !irr ? "Ta fraction est bien égale au résultat, mais elle n'est pas irréductible : simplifie-la." : "" };
+    }
+    if (s.type === "scientifique") {
+      const m = lireNombre(vals[0]), e = lireNombre(vals[1]);
+      if (m === null || e === null) return { ok: false };
+      const egal = proche(m * Math.pow(10, e), s.mantisse * Math.pow(10, s.exposant), Math.abs(s.mantisse * Math.pow(10, s.exposant)) * 1e-9);
+      return { ok: egal && m >= 1 && m < 10, sci: [m, e], note: egal && !(m >= 1 && m < 10) ? "Ton nombre est égal au résultat, mais ce n'est pas une écriture scientifique : le premier nombre doit être compris entre 1 et 10." : "" };
+    }
+    if (s.type === "liste") {
+      const xs = vals[0].split(/[;]|\bet\b/).map((t) => lireNombre(t)).filter((x) => x !== null).sort((a, b) => a - b);
+      const v = s.valeurs.slice().sort((a, b) => a - b);
+      return { ok: xs.length === v.length && xs.every((x, j) => proche(x, v[j])), note: xs.length && xs.length < v.length && xs.every((x) => v.some((y) => proche(x, y))) ? "Il en manque : regarde bien toute la courbe." : "" };
+    }
+  }
+  function erreurType(q, r) {
+    for (const [v, msg] of q.erreurs || []) {
+      if (Array.isArray(v)) {
+        if (r.frac && proche(r.frac[0] * v[1], v[0] * r.frac[1])) return msg;
+        if (r.sci && proche(r.sci[0], v[0]) && r.sci[1] === v[1]) return msg;
+      } else if (r.x !== undefined && r.x !== null && proche(r.x, v)) return msg;
+    }
+    return "";
+  }
+  function attendu(s) {
+    if (s.type === "nombre") return fmt(s.valeur) + (s.unite ? " " + s.unite : "");
+    if (s.type === "fraction") return fracHTML(s.num, s.den);
+    if (s.type === "exposant") return `${esc(s.base)}<sup>${fmt(s.valeur)}</sup>`;
+    if (s.type === "scientifique") return `${fmt(s.mantisse)} × 10<sup>${fmt(s.exposant)}</sup>`;
+    if (s.type === "liste") return s.valeurs.map(fmt).join(" et ");
+    if (s.type === "choix") return s.options[s.juste];
+  }
+  function poser(q, zone, fini) {
+    zone.innerHTML = `<div class="carte">${q.figure ? `<div class="figure">${q.figure}</div>` : ""}<div class="question">${q.enonce}</div>
+      ${champ(q.saisie)}<div class="retour-zone"></div></div>`;
+    const s = q.saisie;
+    const conclure = (ok, msg) => {
+      zone.querySelectorAll("input, .choix button, [data-ok]").forEach((x) => (x.disabled = true));
+      noter(q.competence, ok);
+      zone.querySelector(".retour-zone").innerHTML = `<div class="retour ${ok ? "ok" : "ko"}"><b>${ok ? "Bravo !" : "Pas tout à fait."}</b>
+        ${ok ? "" : `<div class="det">La bonne réponse est <b>${attendu(s)}</b>.</div>`}
+        ${msg ? `<div class="det">${msg}</div>` : ""}
+        <div class="det correction">${q.correction}</div></div>`;
+      fini(ok);
+    };
+    if (s.type === "choix") {
+      zone.querySelectorAll(".choix button").forEach((b) => b.addEventListener("click", () => {
+        const ok = +b.dataset.j === s.juste;
+        zone.querySelectorAll(".choix button").forEach((x) => { if (+x.dataset.j === s.juste) x.classList.add("juste"); });
+        if (!ok) b.classList.add("faux");
+        conclure(ok, "");
+      }));
+      return;
+    }
+    const ins = Array.from(zone.querySelectorAll("input"));
+    const go = () => {
+      if (ins.some((x, j) => x.value.trim() === "" && !(s.type === "fraction" && j === 1))) { ins.find((x) => !x.value.trim()).focus(); return; }
+      const r = juger(s, ins.map((x) => x.value));
+      const msg = r.ok ? "" : (r.note || (erreurType(q, r) ? "Erreur fréquente : " + erreurType(q, r) + "." : ""));
+      conclure(r.ok, msg);
+    };
+    zone.querySelector("[data-ok]").addEventListener("click", go);
+    ins.forEach((x) => x.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); }));
+    setTimeout(() => ins[0].focus({ preventScroll: true }), 50);
+  }
+
+  // ------------------------------------------------------------ une série (échauffement, remédiation, thème)
+  function serie(titre, qs, apres) {
+    let i = 0;
+    const res = [];
+    function afficher() {
+      if (i >= qs.length) return apres(res);
+      vue.innerHTML = `<p><a href="#accueil">← Accueil</a></p><div class="ligne"><span class="sous">${esc(titre)}</span><span class="sous">${i + 1} / ${qs.length}</span></div>
+        ${jauge(i / qs.length)}<div id="zq"></div><div id="suite"></div>`;
+      const q = qs[i];
+      poser(q, document.getElementById("zq"), (ok) => {
+        res.push({ q, ok });
+        document.getElementById("suite").innerHTML = `<button class="btn" id="bs">${i + 1 < qs.length ? "Question suivante" : "Voir le bilan"}</button>`;
+        const b = document.getElementById("bs"); b.focus({ preventScroll: true });
+        b.addEventListener("click", () => { i++; afficher(); window.scrollTo(0, 0); });
+      });
+    }
+    afficher();
+  }
+  function bilanSerie(res, relance) {
+    const rates = res.filter((r) => !r.ok);
+    const bons = res.length - rates.length;
+    let h = `<h1>Bilan</h1><div class="carte"><div class="score">${bons} / ${res.length}</div>
+      <p>${rates.length === 0 ? "Tout est juste, bravo !" : bons >= res.length / 2 ? "C'est bien. Reprends ce qui n'a pas marché." : "Courage : entraîne-toi sur ce que tu as raté."}</p></div>
+      <div class="carte">${res.map((r) => `<div class="comp"><span class="${r.ok ? "vrai" : "rate"}">${r.ok ? "✔" : "✘"}</span>
+        <div class="txt">${comp(r.q.competence).titre}</div><span class="pastille ${palier(r.q.competence).cls}">${palier(r.q.competence).nom}</span></div>`).join("")}</div>`;
+    if (rates.length) h += `<button class="btn" id="bRem">M'entraîner sur ce que j'ai raté</button>`;
+    h += `<button class="btn ${rates.length ? "second" : ""}" id="bNew">${relance}</button><a class="btn second" href="#accueil">Accueil</a>`;
+    vue.innerHTML = h;
+    window.scrollTo(0, 0);
+    return rates;
+  }
+  function echauffement() {
+    const ctrl = toutesComp().filter((c) => c.chap.groupe === "controle");
+    const fond = toutesComp().filter((c) => c.chap.groupe === "fondamentaux");
+    const choix = melange(melange(ctrl).slice(0, 4).concat(melange(fond).slice(0, 2)));
+    const qs = choix.map((c) => tirerDans(c.id, []));
+    sauver();
+    serie("Échauffement : 6 automatismes", qs, (res) => apresSerie(res, "6 nouvelles questions", echauffement));
+  }
+  function apresSerie(res, relance, refaire) {
+    const rates = bilanSerie(res, relance);
+    document.getElementById("bNew").addEventListener("click", refaire);
+    const b = document.getElementById("bRem");
+    if (b) b.addEventListener("click", () => remediation(rates.map((r) => r.q.competence), refaire, relance));
+  }
+  function remediation(cids, refaire, relance) {
+    const qs = [];
+    const uniques = Array.from(new Set(cids));
+    const parComp = uniques.length >= 3 ? 2 : 3;
+    for (const cid of uniques) for (let k = 0; k < parComp; k++) qs.push(tirerDans(cid, qs));
+    sauver();
+    serie("Entraînement sur ce que tu as raté", qs, (res) => apresSerie(res, relance, refaire));
+  }
+  function serieTheme(cible) {
+    const ch = D.programme.find((c) => c.id === cible);
+    const cids = ch ? ch.competences.map((c) => c.id) : [cible];
+    const titre = ch ? ch.titre : comp(cible).titre;
+    const qs = [];
+    for (let k = 0; k < 8; k++) qs.push(tirerDans(cids[k % cids.length], qs));
+    sauver();
+    serie(titre, melange(qs), (res) => apresSerie(res, "Encore 8 questions", () => serieTheme(cible)));
+  }
 
   // ------------------------------------------------------------ vues
   function accueil() {
     const ctrl = 0.7 * scoreGroupe("controle") + 0.3 * scorePb();
-    let h = `<h1>Réviser le contrôle commun</h1>
+    vue.innerHTML = `<h1>Réviser le contrôle commun</h1>
       <p class="sous">Calcul numérique (relatifs, fractions, puissances), Pythagore et sa réciproque, fonctions.</p>
       <div class="carte niveau"><div class="rond">${Math.round(ctrl * 100)} %</div>
-        <div style="flex:1"><div class="ligne"><b>Niveau : ${nomNiveau(ctrl)}</b></div>${jauge(ctrl)}
-        <small class="sous">Ta préparation au contrôle : automatismes (70 %) et problèmes (30 %).</small></div></div>
-      <a class="btn" href="#serie/controle">Série express : 10 questions mélangées</a>
-      <a class="btn second" href="#problemes">S'entraîner sur un problème</a>`;
+        <div style="flex:1"><b>Niveau : ${nomNiveau(ctrl)}</b>${jauge(ctrl)}
+        <small class="sous">Ta préparation : automatismes du contrôle (70 %) et problèmes (30 %).</small></div></div>
+      <a class="carte chap entree" href="#echauffement"><span class="num">1</span><div><b>Échauffement : 6 automatismes</b>
+        <p class="sous">Six questions tirées au hasard. Ensuite, le site te fait retravailler ce que tu as raté.</p></div></a>
+      <a class="carte chap entree" href="#problemes"><span class="num">2</span><div><b>Problèmes</b>
+        <p class="sous">Des problèmes comme au contrôle : tu cherches sur ta feuille, le site vérifie et t'aide à rédiger.</p></div></a>
+      <a class="carte chap entree" href="#themes"><span class="num">3</span><div><b>Exercices par thème</b>
+        <p class="sous">Le programme de révision, compétence par compétence, avec tes étoiles.</p></div></a>`;
+  }
+  function themes() {
+    let h = `<p><a href="#accueil">← Accueil</a></p><h1>Exercices par thème</h1><p class="sous">Clique sur une compétence pour t'entraîner (8 questions). Tu gagnes des étoiles : ${etoiles(3)} = au moins 8 réussites sur tes 10 dernières réponses.</p>`;
     for (const g of Object.keys(D.groupes)) {
       h += `<h2>${D.groupes[g]}</h2>`;
-      if (g === "fondamentaux") h += `<a class="btn second" href="#serie/fondamentaux">10 questions mélangées</a>`;
       for (const ch of D.programme.filter((c) => c.groupe === g)) {
-        const s = scoreChap(ch);
-        const acquis = ch.competences.filter((c) => palier(c.id).etoiles === 3).length;
-        h += `<a class="carte chap" href="#chapitre/${ch.id}"><div class="ligne"><b>${ch.titre}</b>
-          <span class="sous">${acquis}/${ch.competences.length} acquis</span></div>${jauge(s)}</a>`;
+        h += `<div class="carte"><div class="ligne"><b>${ch.titre}</b><a class="btn second" href="#theme/${ch.id}">Tout le thème</a></div>${jauge(scoreChap(ch))}` +
+          ch.competences.map((c) => {
+            const p = palier(c.id), s = stats(c.id);
+            return `<a class="comp chap" href="#theme/${c.id}"><div class="txt">${c.titre}<br>${etoiles(p.etoiles)}
+              ${s.n ? `<small class="sous"> ${Math.round(s.taux * 100)} % sur tes ${Math.min(10, s.n)} dernières réponses</small>` : ""}</div>
+              <span class="pastille ${p.cls}">${p.nom}</span></a>`;
+          }).join("") + `</div>`;
       }
     }
-    h += `<h2>Comment ça marche ?</h2><div class="carte">
-      <p>Chaque compétence du <a href="#programme">programme de révision</a> gagne des étoiles quand tu réussis ses questions :
-      ${etoiles(1)} à retravailler, ${etoiles(2)} en progrès, ${etoiles(3)} acquis (au moins 8 sur tes 10 dernières réponses).</p>
-      <p>Pour les problèmes, fais les calculs sur une feuille comme le jour du contrôle, puis compare ta rédaction à la correction.</p></div>`;
     vue.innerHTML = h;
-  }
-
-  function programme() {
-    let h = `<h1>Programme de révision</h1><p class="sous">Ce qu'il faut savoir faire pour le contrôle. Clique sur une ligne pour t'entraîner.</p>`;
-    for (const g of Object.keys(D.groupes)) {
-      h += `<h2>${D.groupes[g]}</h2>`;
-      for (const ch of D.programme.filter((c) => c.groupe === g)) h += blocChap(ch);
-    }
-    h += `<h2>Problèmes</h2><div class="carte">` + D.problemes.map((p) => {
-      const m = (etat.pb[p.id] || {}).meilleur;
-      return `<div class="comp"><div class="txt"><a href="#probleme/${p.id}">${p.titre}</a><br><small class="sous">${p.chapitres.join(" · ")}</small></div>
-        <span class="pastille ${m >= 0.8 ? "p3" : m ? "p2" : "p0"}">${m !== undefined ? "Meilleur score : " + Math.round(m * 100) + " %" : "À faire"}</span></div>`;
-    }).join("") + `</div>`;
-    vue.innerHTML = h;
-  }
-  function blocChap(ch) {
-    return `<div class="carte"><div class="ligne"><b>${ch.titre}</b><a class="btn second" href="#serie/${ch.id}">S'entraîner</a></div>` +
-      ch.competences.map((c) => {
-        const p = palier(c.id), s = stats(c.id);
-        return `<a class="comp chap" href="#serie/${c.id}"><div class="txt">${c.titre}<br>${etoiles(p.etoiles)}
-          ${s.n ? `<small class="sous"> ${Math.round(s.taux * 100)} % sur tes ${Math.min(10, s.n)} dernières réponses</small>` : ""}</div>
-          <span class="pastille ${p.cls}">${p.nom}</span></a>`;
-      }).join("") + `</div>`;
-  }
-  function chapitre(id) {
-    const ch = D.programme.find((c) => c.id === id);
-    if (!ch) return accueil();
-    vue.innerHTML = `<p><a href="#accueil">← Accueil</a></p><h1>${ch.titre}</h1>` + blocChap(ch);
-  }
-
-  // ------------------------------------------------------------ séries d'automatismes
-  function tirer(cible) {
-    let comps;
-    const toutes = toutesComp();
-    if (cible === "controle" || cible === "fondamentaux") comps = toutes.filter((c) => c.chap.groupe === cible);
-    else if (D.programme.some((c) => c.id === cible)) comps = toutes.filter((c) => c.chap.id === cible);
-    else comps = toutes.filter((c) => c.id === cible);
-    if (!comps.length) return [];
-    // les compétences les moins maîtrisées reviennent plus souvent
-    const poids = comps.map((c) => 1.5 - stats(c.id).score);
-    const vues = new Set(etat.vues[cible] || []);
-    const serie = [];
-    for (let k = 0; k < NB_SERIE; k++) {
-      let r = Math.random() * poids.reduce((a, b) => a + b, 0), i = 0;
-      while (r > poids[i] && i < poids.length - 1) { r -= poids[i]; i++; }
-      const pool = D.questions[comps[i].id] || [];
-      const libres = pool.filter((q) => !vues.has(q.question) && !serie.includes(q));
-      const cand = libres.length ? libres : pool.filter((x) => !serie.includes(x));
-      const q = cand[Math.floor(Math.random() * cand.length)];
-      if (q) { serie.push(q); vues.add(q.question); }
-    }
-    etat.vues[cible] = Array.from(vues).slice(-300);
-    sauver();
-    return serie;
-  }
-  function serie(cible) {
-    const qs = tirer(cible);
-    if (!qs.length) return accueil();
-    const titre = cible === "controle" ? "Série express" : cible === "fondamentaux" ? "Fondamentaux" :
-      (D.programme.find((c) => c.id === cible) || {}).titre || (toutesComp().find((c) => c.id === cible) || {}).titre;
-    let i = 0, bons = 0;
-    function afficher() {
-      if (i >= qs.length) return fin();
-      const q = qs[i];
-      const rep = melange(q.reponses);
-      vue.innerHTML = `<p><a href="#accueil">← Accueil</a></p><div class="ligne"><span class="sous">${esc(titre)}</span><span class="sous">Question ${i + 1} / ${qs.length}</span></div>
-        ${jauge(i / qs.length)}<div class="carte">
-        ${q.calculatrice ? '<span class="tag">Calculatrice autorisée</span>' : ""}
-        ${q.carte ? `<p>${txt(q.carte)}</p>` : ""}
-        ${q.figure ? `<div class="figure"><img src="${q.figure}" alt="Figure de la question"></div>` : ""}
-        <p class="question">${txt(q.question)}</p>
-        <div class="choix">${rep.map((r, k) => `<button data-k="${k}">${txt(r.texte)}</button>`).join("")}</div>
-        <div id="retour"></div></div>`;
-      vue.querySelectorAll(".choix button").forEach((b) => b.addEventListener("click", () => {
-        const r = rep[+b.dataset.k];
-        vue.querySelectorAll(".choix button").forEach((x, k) => { x.disabled = true; if (rep[k].juste) x.classList.add("juste"); });
-        if (!r.juste) b.classList.add("faux");
-        else bons++;
-        (etat.comp[q.competence] = etat.comp[q.competence] || []).push(r.juste ? 1 : 0);
-        etat.comp[q.competence] = etat.comp[q.competence].slice(-30);
-        sauver();
-        const juste = q.reponses.find((x) => x.juste).texte;
-        const err = !r.juste && q.erreurs && q.erreurs[r.texte];
-        document.getElementById("retour").innerHTML = `<div class="retour ${r.juste ? "ok" : "ko"}">
-          <b>${r.juste ? "Bravo !" : "Pas tout à fait."}</b>
-          ${r.juste ? "" : `<div class="det">La bonne réponse est <b>${txt(juste)}</b>.</div>`}
-          ${err ? `<div class="det">Erreur fréquente : ${esc(err)}.</div>` : ""}
-          ${q.methode ? `<div class="det">${txt(q.methode)}</div>` : ""}</div>
-          <button class="btn" id="suite">${i + 1 < qs.length ? "Question suivante" : "Voir mon score"}</button>`;
-        const s = document.getElementById("suite"); s.focus();
-        s.addEventListener("click", () => { i++; afficher(); window.scrollTo(0, 0); });
-      }));
-    }
-    function fin() {
-      const touchees = Array.from(new Set(qs.map((q) => q.competence)));
-      vue.innerHTML = `<h1>Résultat</h1><div class="carte"><div class="score">${bons} / ${qs.length}</div>
-        <p>${bons >= 8 ? "Excellent travail !" : bons >= 5 ? "C'est bien, continue !" : "Courage : refais une série, les questions changent."}</p></div>
-        <h2>Tes compétences</h2><div class="carte">${touchees.map((cid) => {
-          const c = toutesComp().find((x) => x.id === cid), p = palier(cid);
-          return `<div class="comp"><div class="txt">${c.titre}<br>${etoiles(p.etoiles)}</div><span class="pastille ${p.cls}">${p.nom}</span></div>`;
-        }).join("")}</div>
-        <a class="btn" href="#serie/${cible}" id="encore">Nouvelle série</a><a class="btn second" href="#programme">Programme de révision</a>`;
-      document.getElementById("encore").addEventListener("click", (e) => { e.preventDefault(); serie(cible); });
-    }
-    afficher();
   }
 
   // ------------------------------------------------------------ problèmes
   function problemes() {
-    vue.innerHTML = `<h1>Problèmes</h1><p class="sous">Fais chaque question sur une feuille, comme au contrôle. Le site vérifie tes résultats,
+    vue.innerHTML = `<p><a href="#accueil">← Accueil</a></p><h1>Problèmes</h1><p class="sous">Fais chaque question sur une feuille, comme au contrôle. Le site vérifie tes résultats,
       t'aide à rédiger, puis te montre une rédaction modèle. Chaque problème existe en plusieurs versions : les nombres changent.</p>` +
       D.problemes.map((p) => {
         const e = etat.pb[p.id] || {};
@@ -216,95 +269,74 @@
     const t = p.tirages[k];
     let i = 0, pts = 0, max = 0, crit = 0, critMax = 0;
     const html = [];
-    function entete() {
-      return `<p><a href="#problemes">← Problèmes</a></p><h1>${p.titre}</h1><span class="sous">Version ${k + 1} sur ${p.tirages.length}</span>
-        <div class="carte"><p>${riche(t.enonce)}</p>${t.figure || ""}</div>`;
-    }
+    const entete = () => `<p><a href="#problemes">← Problèmes</a></p><h1>${p.titre}</h1><span class="sous">Version ${k + 1} sur ${p.tirages.length}</span>
+        <div class="carte"><p>${t.enonce}</p>${t.figure || ""}</div>`;
+    const zone = () => document.getElementById("zone");
     function afficher() {
       if (i >= t.questions.length) return fin();
       const q = t.questions[i];
       vue.innerHTML = entete() + html.join("") + `<div class="carte" id="qcour">
         <div class="ligne"><b>Question ${i + 1}</b><span class="sous">${i + 1} / ${t.questions.length}</span></div>
-        ${q.contexte ? `<p>${riche(q.contexte)}</p>` : ""}${q.figure || ""}
-        <p class="question">${riche(q.texte)}</p>
-        <p class="sous">Fais la question sur ta feuille, puis :</p>
+        ${q.contexte ? `<p>${q.contexte}</p>` : ""}${q.figure || ""}
+        <p class="question">${q.texte}</p><p class="sous">Fais la question sur ta feuille, puis :</p>
         <div id="zone"></div><div id="indices"></div>
         ${q.indices && q.indices.length ? `<button class="lien" id="bIndice">Besoin d'un indice ?</button>` : ""}</div>`;
       let ni = 0;
       const bI = document.getElementById("bIndice");
       if (bI) bI.addEventListener("click", () => {
-        document.getElementById("indices").insertAdjacentHTML("beforeend", `<div class="indice">💡 ${riche(q.indices[ni])}</div>`);
+        document.getElementById("indices").insertAdjacentHTML("beforeend", `<div class="indice">💡 ${q.indices[ni]}</div>`);
         ni++; if (ni >= q.indices.length) bI.remove();
       });
       document.getElementById("qcour").scrollIntoView({ behavior: "smooth", block: "start" });
       etapeSaisie(q, () => etapeActivite(q, () => etapeModele(q)));
     }
-    const zone = () => document.getElementById("zone");
 
     function etapeSaisie(q, suite) {
       const s = q.saisie;
       if (!s) return suite();
       max += 2;
       let essais = 0;
-      let champ;
-      if (s.type === "qcm") {
-        champ = `<div class="choix">${s.choix.map((c, j) => `<button data-j="${j}">${riche(c)}</button>`).join("")}</div>`;
-      } else if (s.type === "nombres") {
-        champ = `<div class="saisie"><input inputmode="decimal" aria-label="premier nombre"> et <input inputmode="decimal" aria-label="second nombre"> ${s.unite}
-          <button class="btn" id="ok">Vérifier</button></div>`;
-      } else if (s.type === "fraction") {
-        champ = `<div class="saisie"><input aria-label="fraction" placeholder="ex. 2/7"><button class="btn" id="ok">Vérifier</button></div>`;
-      } else {
-        champ = `<div class="saisie"><input inputmode="decimal" aria-label="ta réponse"> ${s.unite || ""}<button class="btn" id="ok">Vérifier</button></div>`;
-      }
-      zone().innerHTML = `<div class="etape">Ton résultat</div>${champ}<div id="ret"></div>`;
-      const juger = (rep) => {
-        if (s.type === "qcm") return rep === s.juste;
-        if (s.type === "nombre") { const x = nombre(rep[0]); return x !== null && Math.abs(x - s.valeur) <= s.tolerance + 1e-9; }
+      let c;
+      if (s.type === "qcm") c = `<div class="choix">${s.choix.map((x, j) => `<button data-j="${j}">${x}</button>`).join("")}</div>`;
+      else if (s.type === "nombres") c = `<div class="saisie"><input inputmode="decimal" aria-label="premier nombre"> et <input inputmode="decimal" aria-label="second nombre"> ${s.unite}<button class="btn" id="ok">Vérifier</button></div>`;
+      else if (s.type === "fraction") c = `<div class="saisie"><span class="frac-saisie"><input inputmode="numeric" aria-label="numérateur"><input inputmode="numeric" aria-label="dénominateur"></span><button class="btn" id="ok">Vérifier</button></div>`;
+      else c = `<div class="saisie"><input inputmode="decimal" aria-label="ta réponse"> ${s.unite || ""}<button class="btn" id="ok">Vérifier</button></div>`;
+      zone().innerHTML = `<div class="etape">Ton résultat</div>${c}<div id="ret"></div>`;
+      const juge = (vals) => {
+        if (s.type === "nombre") { const x = lireNombre(vals[0]); return x !== null && proche(x, s.valeur, s.tolerance); }
         if (s.type === "nombres") {
-          const xs = rep.map(nombre); if (xs.includes(null)) return false;
+          const xs = vals.map(lireNombre); if (xs.includes(null)) return false;
           const v = s.valeurs.slice().sort((a, b) => a - b); xs.sort((a, b) => a - b);
-          return xs.every((x, j) => Math.abs(x - v[j]) <= s.tolerance + 1e-9);
+          return xs.every((x, j) => proche(x, v[j], s.tolerance));
         }
-        if (s.type === "fraction") {
-          const m = String(rep[0]).replace(/\s/g, "").replace(/−/g, "-").match(/^(-?\d+)\/(\d+)$/);
-          return !!m && +m[2] !== 0 && (+m[1]) * s.den === s.num * (+m[2]);
-        }
+        if (s.type === "fraction") { const a = lireNombre(vals[0]), b = lireNombre(vals[1]); return a !== null && b ? proche(a * s.den, s.num * b) : false; }
       };
-      const attendu = () => s.type === "qcm" ? riche(s.choix[s.juste]) : s.type === "nombres" ? s.valeurs.map(fmt).join(" et ") + " " + s.unite :
-        s.type === "fraction" ? riche(`${s.num}/${s.den}`) : fmt(s.valeur) + " " + (s.unite || "");
-      const conclure = (ok, rep) => {
+      const att = () => s.type === "qcm" ? s.choix[s.juste] : s.type === "nombres" ? s.valeurs.map(fmt).join(" et ") + " " + s.unite :
+        s.type === "fraction" ? fracHTML(s.num, s.den) : fmt(s.valeur) + " " + (s.unite || "");
+      const conclure = (ok) => {
         essais++;
         const ret = document.getElementById("ret");
         if (ok || essais >= 2) {
           if (ok) pts += essais === 1 ? 2 : 1;
           zone().querySelectorAll("input, button").forEach((x) => (x.disabled = true));
-          let plus = "";
-          if (ok && s.type === "fraction") {
-            const m = String(rep[0]).replace(/\s/g, "").match(/^(-?\d+)\/(\d+)$/);
-            if (m && +m[2] !== s.den) plus = ` Tu peux simplifier : ${riche(s.num + "/" + s.den)}.`;
-          }
-          ret.innerHTML = `<div class="retour ${ok ? "ok" : "ko"}"><b>${ok ? "Juste !" : "Ce n'est pas ça."}</b>${plus}
-            ${ok ? "" : `<div class="det">Le résultat attendu est <b>${attendu()}</b>. Regarde la rédaction modèle pour comprendre.</div>`}</div>`;
+          ret.innerHTML = `<div class="retour ${ok ? "ok" : "ko"}"><b>${ok ? "Juste !" : "Ce n'est pas ça."}</b>
+            ${ok ? "" : `<div class="det">Le résultat attendu est <b>${att()}</b>. Regarde la rédaction modèle pour comprendre.</div>`}</div>`;
           suite();
-        } else {
-          ret.innerHTML = `<div class="retour ko"><b>Pas encore.</b> <span class="det">Vérifie ton calcul (un indice peut t'aider) et réessaie.</span></div>`;
-        }
+        } else ret.innerHTML = `<div class="retour ko"><b>Pas encore.</b> <span class="det">Vérifie ton calcul (un indice peut t'aider) et réessaie.</span></div>`;
       };
       if (s.type === "qcm") {
         zone().querySelectorAll(".choix button").forEach((b) => b.addEventListener("click", () => {
-          const ok = juger(+b.dataset.j);
+          const ok = +b.dataset.j === s.juste;
           b.classList.add(ok ? "juste" : "faux");
           if (ok || essais >= 1) zone().querySelectorAll(".choix button").forEach((x, j) => { if (j === s.juste) x.classList.add("juste"); });
-          if (!ok && essais === 0) b.disabled = true;
-          conclure(ok, null);
+          if (!ok) b.disabled = true;
+          conclure(ok);
         }));
       } else {
         const ins = zone().querySelectorAll("input");
-        const go = () => conclure(juger(Array.from(ins).map((x) => x.value)), Array.from(ins).map((x) => x.value));
+        const go = () => conclure(juge(Array.from(ins).map((x) => x.value)));
         document.getElementById("ok").addEventListener("click", go);
         ins.forEach((x) => x.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); }));
-        ins[0].focus({ preventScroll: true });
       }
     }
 
@@ -314,50 +346,51 @@
       max += 1;
       const div = document.createElement("div");
       zone().appendChild(div);
-      if (a.type === "ordre") {
-        const ordre = melange(a.etapes.map((x, j) => j));
-        const pris = [];
-        div.innerHTML = `<div class="etape">Rédaction</div><p>${a.consigne} Clique sur les lignes dans le bon ordre.</p>
-          <ol class="ordre" id="pris"></ol><div class="lignes">${ordre.map((j) => `<button data-j="${j}">${riche(a.etapes[j])}</button>`).join("")}</div>
-          <button class="lien" id="annuler">Recommencer</button><div id="retA"></div>`;
-        const maj = () => { div.querySelector("#pris").innerHTML = pris.map((j) => `<li>${riche(a.etapes[j])}</li>`).join(""); };
-        div.querySelectorAll(".lignes button").forEach((b) => b.addEventListener("click", () => {
-          if (b.classList.contains("choisi")) return;
-          b.classList.add("choisi"); pris.push(+b.dataset.j); maj();
-          if (pris.length === a.etapes.length) {
-            const ok = pris.every((j, r) => j === r);
-            if (ok) pts += 1;
-            div.querySelector("#annuler").remove();
-            div.querySelectorAll(".lignes button").forEach((x) => (x.disabled = true));
-            div.querySelector("#retA").innerHTML = `<div class="retour ${ok ? "ok" : "ko"}"><b>${ok ? "Bien ordonné !" : "L'ordre n'est pas le bon."}</b>
-              ${ok ? "" : `<div class="det">Le bon ordre :<ol class="ordre">${a.etapes.map((x) => `<li>${riche(x)}</li>`).join("")}</ol></div>`}</div>`;
-            suite();
-          }
-        }));
-        div.querySelector("#annuler").addEventListener("click", () => {
-          pris.length = 0; maj(); div.querySelectorAll(".lignes button").forEach((x) => x.classList.remove("choisi"));
+      if (a.type === "trous") {
+        let k2 = 0;
+        const morceaux = a.texte.map((m) => {
+          if (typeof m === "string") return m;
+          const id = k2++;
+          if (m.o) return `<select data-t="${id}" aria-label="trou ${id + 1}"><option value="">…</option>${m.o.map((o, j) => `<option value="${j}">${o}</option>`).join("")}</select>`;
+          return `<input data-t="${id}" class="trou" inputmode="decimal" autocomplete="off" aria-label="trou ${id + 1}">`;
+        }).join("");
+        const trous = a.texte.filter((m) => typeof m !== "string");
+        div.innerHTML = `<div class="etape">Rédaction</div><p>${a.consigne}</p><div class="texte-trous">${morceaux}</div>
+          <button class="btn" id="vt">Vérifier ma rédaction</button><div id="retA"></div>`;
+        div.querySelector("#vt").addEventListener("click", () => {
+          let tous = true;
+          div.querySelectorAll("[data-t]").forEach((el) => {
+            const m = trous[+el.dataset.t];
+            const ok = m.o ? el.value !== "" && +el.value === m.j : (lireNombre(el.value) !== null && proche(lireNombre(el.value), m.v, m.t));
+            el.classList.add(ok ? "t-ok" : "t-ko");
+            if (!ok) { tous = false; if (m.o) el.value = String(m.j); else el.value = fmt(m.v); }
+            el.disabled = true;
+          });
+          if (tous) pts += 1;
+          div.querySelector("#vt").remove();
+          div.querySelector("#retA").innerHTML = `<div class="retour ${tous ? "ok" : "ko"}"><b>${tous ? "Rédaction complète et juste !" : "Les cases en rouge étaient fausses : elles sont corrigées."}</b></div>`;
+          suite();
         });
       } else if (a.type === "erreur") {
         div.innerHTML = `<div class="etape">Rédaction</div><p>${a.consigne}</p>
-          <div class="lignes">${a.lignes.map((l, j) => `<button data-j="${j}">${riche(l)}</button>`).join("")}</div><div id="retA"></div>`;
+          <div class="lignes">${a.lignes.map((l, j) => `<button data-j="${j}">${l}</button>`).join("")}</div><div id="retA"></div>`;
         div.querySelectorAll(".lignes button").forEach((b) => b.addEventListener("click", () => {
           const ok = +b.dataset.j === a.fausse;
           if (ok) pts += 1;
           div.querySelectorAll(".lignes button").forEach((x, j) => { x.disabled = true; if (j === a.fausse) x.classList.add(ok ? "juste" : "faux"); });
-          div.querySelector("#retA").innerHTML = `<div class="retour ${ok ? "ok" : "ko"}"><b>${ok ? "Bien vu !" : "Non : l'erreur est à la ligne surlignée."}</b>
-            <div class="det">${riche(a.explication)}</div></div>`;
+          div.querySelector("#retA").innerHTML = `<div class="retour ${ok ? "ok" : "ko"}"><b>${ok ? "Bien vu !" : "Non : l'erreur est à la ligne surlignée."}</b><div class="det">${a.explication}</div></div>`;
           suite();
         }));
       } else {
         const ordre = melange(a.choix.map((x, j) => j));
         div.innerHTML = `<div class="etape">Rédaction</div><p>${a.consigne}</p>
-          <div class="choix">${ordre.map((j) => `<button data-j="${j}">${riche(a.choix[j])}</button>`).join("")}</div><div id="retA"></div>`;
+          <div class="choix">${ordre.map((j) => `<button data-j="${j}">${a.choix[j]}</button>`).join("")}</div><div id="retA"></div>`;
         div.querySelectorAll(".choix button").forEach((b) => b.addEventListener("click", () => {
           const ok = +b.dataset.j === a.juste;
           if (ok) pts += 1;
           div.querySelectorAll(".choix button").forEach((x) => { x.disabled = true; if (+x.dataset.j === a.juste) x.classList.add("juste"); });
           if (!ok) b.classList.add("faux");
-          div.querySelector("#retA").innerHTML = `<div class="retour ${ok ? "ok" : "ko"}"><b>${ok ? "Oui !" : "Non."}</b><div class="det">${riche(a.explication)}</div></div>`;
+          div.querySelector("#retA").innerHTML = `<div class="retour ${ok ? "ok" : "ko"}"><b>${ok ? "Oui !" : "Non."}</b><div class="det">${a.explication}</div></div>`;
           suite();
         }));
       }
@@ -365,15 +398,15 @@
 
     function etapeModele(q) {
       const div = document.createElement("div");
-      div.innerHTML = `<div class="etape">Compare avec ta feuille</div><div class="modele">${riche(q.modele)}</div>
+      div.innerHTML = `<div class="etape">Compare avec ta feuille</div><div class="modele">${q.modele}</div>
         <p class="sous">Coche ce que tu as fait sur ta feuille :</p>
-        <div class="grille-auto">${q.criteres.map((c, j) => `<label><input type="checkbox" data-j="${j}"> ${esc(c)}</label>`).join("")}</div>
+        <div class="grille-auto">${q.criteres.map((c) => `<label><input type="checkbox"> ${esc(c)}</label>`).join("")}</div>
         <button class="btn" id="suiv">${i + 1 < t.questions.length ? "Question suivante" : "Terminer le problème"}</button>`;
       zone().appendChild(div);
       div.querySelector("#suiv").addEventListener("click", () => {
         const cases = div.querySelectorAll(".grille-auto input");
         crit += Array.from(cases).filter((x) => x.checked).length; critMax += cases.length;
-        html.push(`<div class="carte"><b>Question ${i + 1}</b><p>${riche(q.texte)}</p><div class="modele">${riche(q.modele)}</div></div>`);
+        html.push(`<div class="carte"><b>Question ${i + 1}</b><p>${q.texte}</p><div class="modele">${q.modele}</div></div>`);
         i++; afficher();
       });
     }
@@ -398,7 +431,8 @@
   // ------------------------------------------------------------ routage
   function route() {
     const [v, arg] = (location.hash.slice(1) || "accueil").split("/");
-    ({ accueil, programme, problemes, chapitre: () => chapitre(arg), serie: () => serie(arg), probleme: () => probleme(arg) }[v] || accueil)();
+    const vues = { accueil, themes, problemes, echauffement, theme: () => serieTheme(arg), probleme: () => probleme(arg) };
+    (vues[v] || accueil)();
     vue.focus({ preventScroll: true });
     if (v !== "probleme") window.scrollTo(0, 0);
   }

@@ -95,3 +95,35 @@ ol.ordre { padding-left: 22px; } ol.ordre li { margin: 4px 0; }
 .tag { font-size: 12px; color: var(--doux); border: 1px solid var(--bord); border-radius: 99px; padding: 1px 8px; margin-right: 6px; }
 .score { font-size: 2rem; font-weight: 700; color: var(--accent); }
 @media (max-width: 480px) { body { font-size: 16px; } .barre nav { gap: 12px; } }
+
+/* entrées de l'accueil */
+.entree { display: flex; gap: 14px; align-items: flex-start; }
+.entree .num { flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--sur-accent);
+  display: grid; place-items: center; font-weight: 700; }
+.entree p { margin: 4px 0 0; }
+.vrai { color: var(--juste); font-weight: 700; } .rate { color: var(--faux); font-weight: 700; }
+/* saisies */
+.saisie input.court { width: 5em; } .saisie input.exp, .puiss input { width: 3.2em; padding: 4px 6px; font-size: .85em;
+  position: relative; top: -0.8em; margin-left: 2px; }
+.puiss { font-size: 1.2rem; white-space: nowrap; }
+.frac-saisie { display: inline-flex; flex-direction: column; align-items: center; gap: 0; }
+.frac-saisie input { width: 4.5em; text-align: center; }
+.frac-saisie input:first-child { border-bottom: 3px solid var(--texte); border-radius: 8px 8px 0 0; }
+.frac-saisie input:last-child { border-top: 0; border-radius: 0 0 8px 8px; }
+.question .donnees { margin: 12px 0; }
+.correction { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--bord); }
+/* textes à trous */
+.texte-trous { line-height: 2.4; }
+.texte-trous select, .texte-trous input.trou { font: inherit; font-size: .95em; padding: 3px 6px; border-radius: 6px;
+  border: 2px solid var(--bord); background: var(--carte); color: var(--texte); max-width: 100%; }
+.texte-trous input.trou { width: 5em; text-align: center; }
+.t-ok { border-color: var(--juste) !important; background: var(--juste-doux) !important; }
+.t-ko { border-color: var(--faux) !important; background: var(--faux-doux) !important; }
+/* figures des automatismes */
+.figure svg.fig { max-width: 340px; margin: 0 auto 8px; }
+.figure svg.fig text { font-size: 17px; }
+svg.fig .pt { font-weight: 700; }
+svg.fig .arc { stroke: var(--accent); stroke-width: 2; fill: none; }
+svg.fig .angle { font-size: 16px; fill: var(--accent); font-weight: 600; }
+.figure svg.fig .petit, svg.fig .petit { font-size: 12px; fill: var(--doux); }
+svg.fig polygon.trait { fill: var(--accent-doux); }
