@@ -89,15 +89,93 @@
   const scoreChap = (ch) => ch.competences.reduce((a, c) => a + stats(c.id).score, 0) / ch.competences.length;
   const FAMILLES = { pythagore: "Pythagore et calcul numérique", fonctions: "Fonctions", calcul: "Relatifs, fractions, puissances" };
   // pour le niveau : le meilleur score obtenu dans chaque famille de problèmes
-  const scorePb = () => Object.keys(FAMILLES).reduce((a, f) =>
-    a + Math.max(0, ...D.problemes.filter((p) => p.famille === f).map((p) => (etat.pb[p.id] || {}).meilleur || 0)), 0) / Object.keys(FAMILLES).length;
+  // étoiles d'un problème : ★ résultats ≥ 50 %, ★★ ≥ 80 %, ★★★ ≥ 80 % ET rédaction complète (grille + photo à chaque question)
+  const etoilesPb = (id) => (etat.pb[id] || {}).etoiles || 0;
+  const meilleurFamille = (f) => Math.max(0, ...D.problemes.filter((p) => p.famille === f).map((p) => etoilesPb(p.id)));
+  const scorePb = () => Object.keys(FAMILLES).reduce((a, f) => a + meilleurFamille(f) / 3, 0) / Object.keys(FAMILLES).length;
+  const redigesComplets = () => D.problemes.filter((p) => etoilesPb(p.id) === 3).length;
+  const familleRedigee = () => Object.keys(FAMILLES).every((f) => meilleurFamille(f) === 3);
   function scoreGroupe(g) {
     const chs = D.programme.filter((c) => c.groupe === g);
     return chs.reduce((a, c) => a + scoreChap(c), 0) / chs.length;
   }
   const NIVEAUX = [[0, "Échauffement"], [0.2, "Apprenti"], [0.4, "Confirmé"], [0.6, "Expert"], [0.8, "Prêt pour le contrôle !"]];
-  const nomNiveau = (x) => NIVEAUX.filter((n) => x >= n[0]).pop()[1];
+  // « Prêt pour le contrôle ! » exige au moins un problème entièrement rédigé dans chaque famille
+  const nomNiveau = (x) => NIVEAUX.filter((n) => x >= n[0] && (n[0] < 0.8 || familleRedigee())).pop()[1];
   const jauge = (x) => `<div class="jauge" role="progressbar" aria-valuenow="${Math.round(x * 100)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Math.round(x * 100)}%"></span></div>`;
+  // ------------------------------------------------------------ photos des rédactions (restent sur l'appareil)
+  const PHOTOS = (function () {
+    let base = null;
+    const memoire = {};
+    function ouvrir() {
+      if (base) return base;
+      base = new Promise((ok) => {
+        try {
+          const r = indexedDB.open("revisions3e-photos", 1);
+          r.onupgradeneeded = () => r.result.createObjectStore("photos", { keyPath: "cle" });
+          r.onsuccess = () => ok(r.result);
+          r.onerror = () => ok(null);
+        } catch (e) { ok(null); }
+      });
+      return base;
+    }
+    async function poser(obj) {
+      memoire[obj.cle] = obj;
+      const db = await ouvrir(); if (!db) return;
+      try { db.transaction("photos", "readwrite").objectStore("photos").put(obj); } catch (e) { /* stockage indisponible */ }
+    }
+    async function tout() {
+      const db = await ouvrir();
+      if (!db) return Object.values(memoire);
+      return new Promise((ok) => {
+        try {
+          const r = db.transaction("photos").objectStore("photos").getAll();
+          r.onsuccess = () => ok(r.result || []); r.onerror = () => ok(Object.values(memoire));
+        } catch (e) { ok(Object.values(memoire)); }
+      });
+    }
+    async function vider() {
+      for (const k in memoire) delete memoire[k];
+      const db = await ouvrir(); if (!db) return;
+      try { db.transaction("photos", "readwrite").objectStore("photos").clear(); } catch (e) { /* rien */ }
+    }
+    return { poser, tout, vider };
+  })();
+  function reduire(fichier) {   // photo réduite (1000 px, JPEG) pour ne pas saturer le téléphone
+    return new Promise((ok, ko) => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1000 / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(img.src);
+        ok(c.toDataURL("image/jpeg", 0.72));
+      };
+      img.onerror = ko;
+      img.src = URL.createObjectURL(fichier);
+    });
+  }
+  // zone « photographie ta rédaction » ; rappel(dataURL) quand une photo est prise
+  function zonePhoto(cle, titre, rappel) {
+    const div = document.createElement("div");
+    div.className = "photo-zone";
+    div.innerHTML = `<label class="btn second photo-btn"><span>📷 Prends ta rédaction en photo</span>
+        <input type="file" accept="image/*" capture="environment" hidden></label>
+      <small class="sous">La photo reste sur ton téléphone : elle n'est envoyée à personne.</small><div class="photo-apercu"></div>`;
+    div.querySelector("input").addEventListener("change", async (ev) => {
+      const f = ev.target.files && ev.target.files[0]; if (!f) return;
+      try {
+        const data = await reduire(f);
+        await PHOTOS.poser({ cle, titre, data, date: new Date().toISOString() });
+        div.querySelector(".photo-apercu").innerHTML = `<img src="${data}" alt="Photo de ta rédaction">`;
+        div.querySelector(".photo-btn span").textContent = "📷 Reprendre la photo";
+        rappel(data);
+      } catch (e) { div.querySelector(".photo-apercu").textContent = "La photo n'a pas pu être lue."; }
+    });
+    return div;
+  }
+
   function noter(cid, ok) {
     (etat.comp[cid] = etat.comp[cid] || []).push(ok ? 1 : 0);
     etat.comp[cid] = etat.comp[cid].slice(-30);
@@ -290,7 +368,13 @@
       <a class="carte chap entree" href="#problemes"><span class="num">2</span><div><b>Problèmes</b>
         <p class="sous">Des problèmes comme au contrôle : tu cherches sur ta feuille, le site vérifie et t'aide à rédiger.</p></div></a>
       <a class="carte chap entree" href="#themes"><span class="num">3</span><div><b>Exercices par thème</b>
-        <p class="sous">Le programme de révision, compétence par compétence, avec tes étoiles.</p></div></a>`;
+        <p class="sous">Le programme de révision, compétence par compétence, avec tes étoiles.</p></div></a>
+      <a class="carte chap entree" href="#blanc"><span class="num">4</span><div><b>Contrôle blanc (45 min)</b>
+        <p class="sous">Trois problèmes, sans aide, comme le jour du contrôle : tout se fait sur ton cahier, la correction s'ouvre à la fin.</p></div></a>
+      <div class="carte"><div class="ligne"><b>✍️ Badge Rédacteur</b><span>${redigesComplets() >= 3 ? "🏅 obtenu !" : redigesComplets() + " / 3"}</span></div>
+        <small class="sous">Obtiens ${etoiles(3)} sur 3 problèmes : résultats justes et rédaction complète photographiée.
+        Le niveau « Prêt pour le contrôle ! » demande un problème entièrement rédigé dans chaque famille.</small>
+        <p><a href="#redactions">Voir mes rédactions photographiées</a></p></div>`;
   }
   function themes() {
     let h = `<p><a href="#accueil">← Accueil</a></p><h1>Exercices par thème</h1><p class="sous">Clique sur une compétence pour t'entraîner (8 questions). Tu gagnes des étoiles : ${etoiles(3)} = au moins 8 réussites sur tes 10 dernières réponses.</p>`;
@@ -313,12 +397,14 @@
   function problemes() {
     let h = `<p><a href="#accueil">← Accueil</a></p><h1>Problèmes</h1><p class="sous">Fais chaque question sur une feuille, comme au contrôle. Le site vérifie tes résultats,
       t'aide à rédiger, puis te montre une rédaction modèle. Chaque famille a trois problèmes de structures différentes, et chaque problème
-      existe en plusieurs versions : les nombres changent.</p>`;
+      existe en plusieurs versions : les nombres changent.</p>
+      <div class="carte"><b>Comment gagner les étoiles</b><br>${etoiles(1)} au moins la moitié des résultats justes · ${etoiles(2)} au moins 80 % ·
+      ${etoiles(3)} au moins 80 % <b>et</b> rédaction complète : grille entièrement cochée et photo de ton cahier à chaque question.</div>`;
     for (const f of Object.keys(FAMILLES)) {
       h += `<h2>${FAMILLES[f]}</h2>` + D.problemes.filter((p) => p.famille === f).map((p) => {
         const e = etat.pb[p.id] || {};
         return `<a class="carte chap" href="#probleme/${p.id}"><div class="ligne"><b>${p.titre}</b>
-          <span class="sous">${e.meilleur !== undefined ? "Meilleur : " + Math.round(e.meilleur * 100) + " %" : "À faire"}</span></div>
+          ${e.meilleur !== undefined ? etoiles(e.etoiles || 0) : '<span class="sous">À faire</span>'}</div>
           <small class="sous">${p.chapitres.join(" · ")}</small>${jauge(e.meilleur || 0)}</a>`;
       }).join("");
     }
@@ -332,7 +418,7 @@
     const k = ((e.dernier === undefined ? -1 : e.dernier) + 1) % p.tirages.length;
     e.dernier = k; sauver();
     const t = p.tirages[k];
-    let i = 0, pts = 0, max = 0, crit = 0, critMax = 0;
+    let i = 0, pts = 0, max = 0, crit = 0, critMax = 0, grillesCompletes = 0, photos = 0;
     const html = [];
     const entete = () => `<p><a href="#problemes">← Problèmes</a></p><h1>${p.titre}</h1><span class="sous">Version ${k + 1} sur ${p.tirages.length}</span>
         <div class="carte"><p>${t.enonce}</p>${t.figure || ""}</div>`;
@@ -353,7 +439,23 @@
         ni++; if (ni >= q.indices.length) bI.remove();
       });
       document.getElementById("qcour").scrollIntoView({ behavior: "smooth", block: "start" });
-      etapeSaisie(q, () => etapeActivite(q, () => etapeModele(q)));
+      etapeCahier(q, () => etapeSaisie(q, () => etapeActivite(q, () => etapeModele(q))));
+    }
+
+    // engagement : on ne peut saisir qu'après avoir déclaré avoir rédigé, et pas avant un temps minimal
+    function etapeCahier(q, suite) {
+      let reste = /Toute trace/.test(q.texte) ? 60 : (q.saisie && q.saisie.type === "qcm") ? 25 : 45;
+      zone().innerHTML = `<div class="cahier"><p>✍️ <b>Rédige cette question sur ton cahier</b> : calculs, justification et phrase de réponse.</p>
+        <button class="btn" id="bCahier" disabled>J'ai rédigé sur mon cahier <span id="compte">(${reste} s)</span></button></div>`;
+      const b = document.getElementById("bCahier");
+      const tic = setInterval(() => {
+        reste--;
+        const c = document.getElementById("compte");
+        if (!c) return clearInterval(tic);
+        if (reste <= 0) { clearInterval(tic); c.textContent = ""; b.disabled = false; } else c.textContent = `(${reste} s)`;
+      }, 1000);
+      CHRONOS.push(tic);
+      b.addEventListener("click", () => { clearInterval(tic); zone().innerHTML = ""; suite(); });
     }
 
     function etapeSaisie(q, suite) {
@@ -463,14 +565,20 @@
 
     function etapeModele(q) {
       const div = document.createElement("div");
-      div.innerHTML = `<div class="etape">Compare avec ta feuille</div><div class="modele">${q.modele}</div>
-        <p class="sous">Coche ce que tu as fait sur ta feuille :</p>
+      div.innerHTML = `<div class="etape">Compare avec ton cahier</div>
+        <div class="comparer"><div class="ma-photo"></div><div><div class="sous">Rédaction modèle</div><div class="modele">${q.modele}</div></div></div>
+        <p class="sous">Coche ce que tu as fait sur ton cahier :</p>
         <div class="grille-auto">${q.criteres.map((c) => `<label><input type="checkbox"> ${esc(c)}</label>`).join("")}</div>
         <button class="btn" id="suiv">${i + 1 < t.questions.length ? "Question suivante" : "Terminer le problème"}</button>`;
+      let photo = false;
+      div.querySelector(".ma-photo").appendChild(zonePhoto(`${id}-v${k + 1}-q${i + 1}`, `${p.titre} — version ${k + 1}, question ${i + 1}`, () => { photo = true; }));
       zone().appendChild(div);
       div.querySelector("#suiv").addEventListener("click", () => {
         const cases = div.querySelectorAll(".grille-auto input");
-        crit += Array.from(cases).filter((x) => x.checked).length; critMax += cases.length;
+        const coches = Array.from(cases).filter((x) => x.checked).length;
+        crit += coches; critMax += cases.length;
+        if (coches === cases.length) grillesCompletes++;
+        if (photo) photos++;
         html.push(`<div class="carte"><b>Question ${i + 1}</b><p>${q.texte}</p><div class="modele">${q.modele}</div></div>`);
         i++; afficher();
       });
@@ -479,12 +587,18 @@
     function fin() {
       const r = max ? pts / max : 0, red = critMax ? crit / critMax : 0;
       const global = 0.75 * r + 0.25 * red;
-      e.meilleur = Math.max(e.meilleur || 0, global); e.fois = (e.fois || 0) + 1; sauver();
+      const nq = t.questions.length, complet = grillesCompletes === nq && photos === nq;
+      const et = r >= 0.8 ? (complet ? 3 : 2) : r >= 0.5 ? 1 : 0;
+      e.meilleur = Math.max(e.meilleur || 0, global); e.etoiles = Math.max(e.etoiles || 0, et); e.fois = (e.fois || 0) + 1; sauver();
+      const conseil = et === 3 ? "Bravo : problème réussi et entièrement rédigé !"
+        : r >= 0.8 ? `Résultats justes ! Pour la 3<sup>e</sup> étoile, il faut une rédaction complète : toute la grille cochée <b>et</b> une photo de ton cahier à chaque question (${photos}/${nq} photos, ${grillesCompletes}/${nq} grilles complètes).`
+        : "Refais ce problème : la prochaine version aura d'autres nombres.";
       vue.innerHTML = entete() + `<div class="carte"><h2>Bilan</h2>
+        <p class="score">${etoiles(et)}</p>
         <p>Résultats et rédaction guidée : <b>${Math.round(r * 100)} %</b>${jauge(r)}</p>
         <p>Ta rédaction (d'après ta grille) : <b>${Math.round(red * 100)} %</b>${jauge(red)}</p>
-        <p class="score">${Math.round(global * 100)} %</p>
-        <p>${global >= 0.8 ? "Très bien : tu es prêt pour ce type de problème." : "Refais ce problème : la prochaine version aura d'autres nombres."}</p>
+        <p>Photos de ton cahier : <b>${photos} / ${nq}</b></p>
+        <p>${conseil}</p>
         <a class="btn" href="#probleme/${id}" id="encore">Nouvelle version</a><a class="btn second" href="#problemes">Autres problèmes</a></div>` + html.join("");
       document.getElementById("encore").addEventListener("click", (ev) => { ev.preventDefault(); probleme(id); window.scrollTo(0, 0); });
       window.scrollTo(0, 0);
@@ -493,10 +607,108 @@
     window.scrollTo(0, 0);
   }
 
+  // ------------------------------------------------------------ contrôle blanc
+  const DUREE_BLANC = 45 * 60;
+  function blanc() {
+    const b = etat.blanc;
+    if (b && !b.fini) return blancSujet();
+    if (b && b.fini) return finBlanc();
+    vue.innerHTML = `<p><a href="#accueil">← Accueil</a></p><h1>Contrôle blanc</h1>
+      <div class="carte"><p>Tu vas recevoir <b>trois problèmes</b> (un de chaque famille), comme au contrôle commun.</p>
+      <ul><li>Tu as <b>45 minutes</b>. Le chronomètre tourne même si tu quittes la page.</li>
+      <li>Il n'y a <b>ni aide ni saisie</b> : tout se rédige sur ton cahier.</li>
+      <li>À la fin, la correction s'ouvre : tu compares, tu photographies ta copie et tu notes ta réussite.</li></ul>
+      <button class="btn" id="go">Commencer le contrôle blanc</button></div>` + historiqueBlancs();
+    document.getElementById("go").addEventListener("click", () => {
+      const choix = Object.keys(FAMILLES).map((f) => {
+        const pb = hasard(D.problemes.filter((p) => p.famille === f));
+        return [pb.id, Math.floor(Math.random() * pb.tirages.length)];
+      });
+      etat.blanc = { debut: Date.now(), choix, fini: false }; sauver();
+      blancSujet();
+    });
+  }
+  function historiqueBlancs() {
+    const h = etat.blancs || [];
+    if (!h.length) return "";
+    return `<h2>Mes contrôles blancs</h2><div class="carte">` + h.slice(-5).reverse().map((x) =>
+      `<div class="ligne"><span>${new Date(x.date).toLocaleDateString("fr-FR")}</span><b>${x.score} %</b></div>`).join("") + `</div>`;
+  }
+  function blancSujet() {
+    const b = etat.blanc;
+    const restant = () => Math.max(0, DUREE_BLANC - Math.floor((Date.now() - b.debut) / 1000));
+    let h = `<div class="chrono" id="chrono"></div><h1>Contrôle blanc</h1><p class="sous">Rédige tout sur ton cahier. Écris le titre de chaque problème.</p>`;
+    b.choix.forEach(([pid, k], n) => {
+      const pb = D.problemes.find((x) => x.id === pid), t = pb.tirages[k];
+      h += `<div class="carte"><h2>Problème ${n + 1} : ${pb.titre}</h2><p>${t.enonce}</p>${t.figure || ""}` +
+        t.questions.map((q, j) => `<div class="q-blanc"><b>${j + 1}.</b> ${q.contexte ? `<p>${q.contexte}</p>` : ""}${q.figure || ""}<p>${q.texte}</p></div>`).join("") + `</div>`;
+    });
+    h += `<button class="btn" id="fini">J'ai terminé : voir la correction</button>`;
+    vue.innerHTML = h;
+    const maj = () => {
+      const r = restant(), c = document.getElementById("chrono");
+      if (!c) return;
+      c.textContent = `⏱ ${Math.floor(r / 60)} min ${String(r % 60).padStart(2, "0")} s`;
+      if (r <= 0) finBlanc();
+    };
+    maj();
+    CHRONOS.push(setInterval(maj, 1000));
+    document.getElementById("fini").addEventListener("click", () => {
+      if (restant() > 0 && !confirm("Il reste du temps. Tu as vraiment terminé ?")) return;
+      finBlanc();
+    });
+  }
+  function finBlanc() {
+    arreterChronos();
+    const b = etat.blanc; b.fini = true; sauver();
+    let h = `<h1>Correction du contrôle blanc</h1><p class="sous">Pour chaque question, compare avec ton cahier : coche si ton résultat est juste, puis coche la grille de rédaction.</p>`;
+    b.choix.forEach(([pid, k], n) => {
+      const pb = D.problemes.find((x) => x.id === pid), t = pb.tirages[k];
+      h += `<div class="carte" data-pb="${n}"><h2>Problème ${n + 1} : ${pb.titre}</h2><div class="photo-blanc"></div>` + t.questions.map((q, j) =>
+        `<div class="q-blanc"><b>${j + 1}.</b> ${q.texte}<div class="modele">${q.modele}</div>
+          <label class="juste-ou-pas"><input type="checkbox" class="res"> Mon résultat est juste</label>
+          <div class="grille-auto">${q.criteres.map((c) => `<label><input type="checkbox" class="crit"> ${esc(c)}</label>`).join("")}</div></div>`).join("") + `</div>`;
+    });
+    h += `<button class="btn" id="score">Calculer ma note</button><div id="note"></div>`;
+    vue.innerHTML = h;
+    window.scrollTo(0, 0);
+    document.querySelectorAll("[data-pb]").forEach((el) => {
+      const [pid, k] = b.choix[+el.dataset.pb];
+      el.querySelector(".photo-blanc").appendChild(zonePhoto(`blanc-${b.debut}-${pid}`, `Contrôle blanc — ${D.problemes.find((x) => x.id === pid).titre} (version ${k + 1})`, () => {}));
+    });
+    document.getElementById("score").addEventListener("click", () => {
+      const res = document.querySelectorAll(".res"), crit = document.querySelectorAll(".crit");
+      const r = Array.from(res).filter((x) => x.checked).length / res.length, c = Array.from(crit).filter((x) => x.checked).length / crit.length;
+      const score = Math.round(100 * (0.6 * r + 0.4 * c));
+      (etat.blancs = etat.blancs || []).push({ date: new Date().toISOString(), score });
+      delete etat.blanc; sauver();
+      document.getElementById("note").innerHTML = `<div class="carte"><p class="score">${score} %</p>
+        <p>Résultats justes : ${Math.round(r * 100)} % · Rédaction : ${Math.round(c * 100)} %</p>
+        <p>${score >= 80 ? "Excellent : tu es prêt !" : score >= 50 ? "Bien. Reprends les questions ratées avec les problèmes guidés." : "Entraîne-toi encore sur les problèmes guidés, puis refais un contrôle blanc."}</p>
+        <a class="btn" href="#accueil">Accueil</a><a class="btn second" href="#problemes">Problèmes guidés</a></div>`;
+      document.getElementById("score").remove();
+    });
+  }
+
+  // ------------------------------------------------------------ mes rédactions (photos)
+  async function redactions() {
+    vue.innerHTML = `<p><a href="#accueil">← Accueil</a></p><h1>Mes rédactions</h1><p class="sous">Les photos de ton cahier, gardées seulement sur ce téléphone.</p><div id="galerie">Chargement…</div>`;
+    const ph = (await PHOTOS.tout()).sort((a, b) => (a.date < b.date ? 1 : -1));
+    const g = document.getElementById("galerie"); if (!g) return;
+    g.innerHTML = ph.length ? ph.map((x) => `<div class="carte"><b>${esc(x.titre)}</b><br><small class="sous">${new Date(x.date).toLocaleString("fr-FR")}</small>
+      <img class="photo-galerie" src="${x.data}" alt="Photo de rédaction"></div>`).join("") + `<button class="lien" id="vider">Effacer toutes mes photos</button>`
+      : `<div class="carte">Pas encore de photo. Dans un problème, après chaque question, appuie sur « 📷 Prends ta rédaction en photo ».</div>`;
+    const v = document.getElementById("vider");
+    if (v) v.addEventListener("click", async () => { if (confirm("Effacer toutes les photos de ce téléphone ?")) { await PHOTOS.vider(); redactions(); } });
+  }
+
   // ------------------------------------------------------------ routage
+  const CHRONOS = [];
+  function arreterChronos() { while (CHRONOS.length) clearInterval(CHRONOS.pop()); }
   function route() {
     const [v, arg] = (location.hash.slice(1) || "accueil").split("/");
-    const vues = { accueil, themes, problemes, echauffement, theme: () => serieTheme(arg), probleme: () => probleme(arg) };
+    arreterChronos();
+    const vues = { accueil, themes, problemes, echauffement, blanc, redactions, theme: () => serieTheme(arg), probleme: () => probleme(arg) };
     (vues[v] || accueil)();
     vue.focus({ preventScroll: true });
     if (v !== "probleme") window.scrollTo(0, 0);

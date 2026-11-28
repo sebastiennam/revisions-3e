@@ -137,3 +137,19 @@ svg.fig rect.trait { fill: var(--accent-doux); }
 .var { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", "Times New Roman", Times, serif; font-style: italic;
   font-size: 1.1em; padding: 0 .04em; }
 main a:not(.btn):not(.chap) { color: var(--accent); }
+/* calculs en colonne : une étape par ligne, signes = alignés */
+.calc { display: grid; grid-template-columns: auto auto; justify-content: start; column-gap: .35em; row-gap: .15em; margin: 6px 0 6px .2em; }
+.calc > span:nth-child(odd) { text-align: right; }
+/* rédaction sur le cahier */
+.cahier { background: var(--accent-doux); border-radius: 10px; padding: 10px 14px; margin: 8px 0; }
+.cahier p { margin: 0 0 8px; }
+.comparer { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+@media (max-width: 640px) { .comparer { grid-template-columns: 1fr; } }
+.photo-zone { display: flex; flex-direction: column; gap: 4px; }
+.photo-btn { text-align: center; }
+.photo-apercu img, .photo-galerie { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--bord); margin-top: 6px; }
+.chrono { position: sticky; top: 52px; z-index: 1; background: var(--accent); color: var(--sur-accent); font-weight: 700;
+  text-align: center; border-radius: 10px; padding: 6px 10px; margin: 6px 0; }
+.q-blanc { border-top: 1px dashed var(--bord); padding: 8px 0; }
+.juste-ou-pas { display: flex; gap: 10px; align-items: center; font-weight: 600; margin: 8px 0 4px; }
+.juste-ou-pas input { width: 20px; height: 20px; }
