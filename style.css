@@ -133,3 +133,7 @@ svg.fig .pli { stroke: var(--doux); stroke-width: 1.2; stroke-dasharray: 5 4; }
 svg.fig rect.trait { fill: var(--accent-doux); }
 .saisie input.long { width: 12em; }
 .affiche { display: inline-block; margin: 10px 0; padding: 10px 16px; border: 3px solid var(--accent); border-radius: 10px; background: var(--accent-doux); text-align: center; line-height: 1.6; }
+/* lettres mathématiques : italique, police à empattements, pour ne pas confondre x et × */
+.var { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", "Times New Roman", Times, serif; font-style: italic;
+  font-size: 1.1em; padding: 0 .04em; }
+main a:not(.btn):not(.chap) { color: var(--accent); }

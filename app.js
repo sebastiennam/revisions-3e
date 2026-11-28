@@ -120,11 +120,11 @@
     let h = "";
     if (s.type === "nombre") h = `<input inputmode="decimal" autocomplete="off" aria-label="ta réponse"> ${s.unite || ""}`;
     if (s.type === "fraction") h = `<span class="frac-saisie"><input inputmode="numeric" autocomplete="off" aria-label="numérateur"><input inputmode="numeric" autocomplete="off" aria-label="dénominateur"></span>`;
-    if (s.type === "exposant") h = `<span class="puiss">${esc(s.base)}<input inputmode="numeric" autocomplete="off" aria-label="exposant"></span>`;
+    if (s.type === "exposant") h = `<span class="puiss">${s.base}<input inputmode="numeric" autocomplete="off" aria-label="exposant"></span>`;
     if (s.type === "scientifique") h = `<input inputmode="decimal" autocomplete="off" aria-label="premier nombre" class="court"> × 10<input inputmode="numeric" autocomplete="off" aria-label="exposant" class="exp">`;
     if (s.type === "liste") h = `<input autocomplete="off" aria-label="tes réponses" placeholder="ex. 2 ; 5"> <small class="sous">sépare les nombres par un point-virgule</small>`;
     if (s.type === "expression") h = `<input class="long" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="ton expression" placeholder="ex. 3${s.lettre} − 5">
-      <small class="sous">écris ${s.lettre}² pour « ${s.lettre} au carré » (ou ${s.lettre}^2)</small>`;
+      <small class="sous">Écris ton résultat final. Tu peux écrire les étapes avant, séparées par « = » : seul le dernier membre est corrigé. Pour « <i class="var">${s.lettre}</i> au carré », écris ${s.lettre}² ou ${s.lettre}^2.</small>`;
     return `<div class="saisie">${h}<button class="btn" data-ok>Valider</button></div>`;
   }
   // renvoie {ok, valeurs, note}
@@ -145,7 +145,8 @@
       return { ok: egal && m >= 1 && m < 10, sci: [m, e], note: egal && !(m >= 1 && m < 10) ? "Ton nombre est égal au résultat, mais ce n'est pas une écriture scientifique : le premier nombre doit être compris entre 1 et 10." : "" };
     }
     if (s.type === "expression") {
-      const t = normaliser(vals[0], s.lettre);
+      // l'élève peut écrire les étapes (« 3(x + 2) = 3x + 6 ») : on corrige le dernier membre
+      const t = normaliser(vals[0].split("=").filter((m) => m.trim() !== "").pop() || "", s.lettre);
       if (evaluer(t, s.lettre, 1.3) === null) {
         const autre = t.replace(new RegExp(s.lettre, "g"), "").match(/[a-z]/);
         return { ok: false, note: autre ? `Utilise la lettre ${s.lettre} de l'énoncé.` : `Je n'arrive pas à lire ton expression : vérifie l'écriture (par exemple 3${s.lettre} − 5).` };
@@ -173,7 +174,7 @@
   function attendu(s) {
     if (s.type === "nombre") return fmt(s.valeur) + (s.unite ? " " + s.unite : "");
     if (s.type === "fraction") return fracHTML(s.num, s.den);
-    if (s.type === "exposant") return `${esc(s.base)}<sup>${fmt(s.valeur)}</sup>`;
+    if (s.type === "exposant") return `${s.base}<sup>${fmt(s.valeur)}</sup>`;
     if (s.type === "scientifique") return `${fmt(s.mantisse)} × 10<sup>${fmt(s.exposant)}</sup>`;
     if (s.type === "liste") return s.valeurs.map(fmt).join(" et ");
     if (s.type === "choix") return s.options[s.juste];
