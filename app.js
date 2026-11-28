@@ -176,6 +176,71 @@
     return div;
   }
 
+  // ------------------------------------------------------------ phrase de réponse recopiée (à la place de la photo)
+  const estTelephone = () => (window.matchMedia && matchMedia("(pointer: coarse)").matches) || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const UNITES = {
+    "m": "m|mètres?|metres?", "m²": "m²|m2|mètres? carrés?|metres? carres?", "cm": "cm|centimètres?|centimetres?",
+    "cm³": "cm³|cm3", "€": "€|euros?", "°C": "°\\s*c|°|degrés?|degres?", "min": "min|minutes?", "h": "h|heures?",
+    "s": "s|secondes?", "points": "points?", "km": "km|kilomètres?|kilometres?",
+  };
+  function nombresDans(t) {
+    return (t.replace(/[−–]/g, "-").match(/-?\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|-?\d+(?:[.,]\d+)?/g) || [])
+      .map((x) => parseFloat(x.replace(/[ \u00a0\u202f]/g, "").replace(",", ".")));
+  }
+  const contientNombre = (t, v, tol) => nombresDans(t).some((x) => Math.abs(x - v) <= (tol || 0) + 1e-9);
+  const negatif = (t) => /\b(ne|n['’])\s?\S+(\s+\S+)?\s+pas\b|\bpas\b|\bnon\b|\bjamais\b|\baucun/i.test(t);
+  // renvoie "" si la phrase convient, sinon ce qui manque
+  function verifierPhrase(t, s) {
+    const brut = t.trim();
+    const mots = brut.split(/\s+/).filter((m) => /[a-zA-ZÀ-ÿ]/.test(m));
+    if (mots.length < 3) return "Écris une phrase complète, qui répond à la question avec les mots du problème.";
+    if (s.type === "nombre") {
+      if (!contientNombre(brut, s.valeur, Math.max(s.tolerance || 0, 0.001))) return "Le nombre de ta phrase ne correspond pas au résultat.";
+      if (s.unite && UNITES[s.unite] && !new RegExp(`(^|[\\s\\d])(${UNITES[s.unite]})(?![a-zA-ZÀ-ÿ])`, "i").test(brut)) return "Il manque l'unité.";
+    } else if (s.type === "nombres") {
+      if (!s.valeurs.every((v) => contientNombre(brut, v, Math.max(s.tolerance || 0, 0.001)))) return "Ta phrase doit contenir les deux nombres trouvés.";
+    } else if (s.type === "fraction") {
+      // « 3/8 », « 3 sur 8 » ou « 3 élèves sur 8 »
+      const ok = new RegExp(`\\b${s.num}\\s*/\\s*${s.den}\\b|\\b${s.num}(\\s+\\S+){0,2}\\s+sur\\s+${s.den}\\b`).test(brut) || contientNombre(brut, s.num / s.den, 0.001);
+      if (!ok) return `Ta phrase doit contenir la fraction trouvée.`;
+    } else if (s.type === "qcm") {
+      const rep = s.choix[s.juste].replace(/<[^>]+>/g, "");
+      if (/^(oui|non)$/i.test(rep)) {
+        if (negatif(brut) !== (rep.toLowerCase() === "non")) return "Ta conclusion dit l'inverse du résultat.";
+      } else {
+        const nb = nombresDans(rep);
+        if (nb.length ? !nb.every((v) => contientNombre(brut, v, 0.001)) : !rep.toLowerCase().split(/\s+/).filter((m) => m.length > 3).every((m) => brut.toLowerCase().includes(m)))
+          return "Ta phrase ne reprend pas le résultat trouvé.";
+      }
+    }
+    return "";
+  }
+  // zone « recopie ta phrase de réponse » ; rappel(ok) à la fin (juste, ou deux essais ratés)
+  function zonePhrase(s, rappel) {
+    const div = document.createElement("div");
+    div.className = "phrase-zone";
+    div.innerHTML = `<label class="sous" for="phr">Recopie ta phrase de réponse, telle que tu l'as écrite sur ton cahier :</label>
+      <textarea id="phr" rows="2" placeholder="Par exemple : Donc la longueur du segment est de … cm."></textarea>
+      <button class="btn" type="button">Vérifier ma phrase</button><div class="ret-phrase"></div>`;
+    let essais = 0;
+    const b = div.querySelector("button");
+    b.addEventListener("click", () => {
+      const manque = verifierPhrase(div.querySelector("textarea").value, s);
+      essais++;
+      const ret = div.querySelector(".ret-phrase");
+      if (!manque) {
+        ret.innerHTML = `<div class="retour ok"><b>Ta phrase de réponse est complète.</b></div>`;
+        b.disabled = true; div.querySelector("textarea").disabled = true; rappel(true);
+      } else if (essais >= 2) {
+        ret.innerHTML = `<div class="retour ko"><b>${manque}</b><div class="det">Regarde la rédaction modèle pour voir ce qu'on attend.</div></div>`;
+        b.disabled = true; div.querySelector("textarea").disabled = true; rappel(false);
+      } else {
+        ret.innerHTML = `<div class="retour ko"><b>${manque}</b> <span class="det">Corrige et revalide.</span></div>`;
+      }
+    });
+    return div;
+  }
+
   function noter(cid, ok) {
     (etat.comp[cid] = etat.comp[cid] || []).push(ok ? 1 : 0);
     etat.comp[cid] = etat.comp[cid].slice(-30);
@@ -372,7 +437,7 @@
       <a class="carte chap entree" href="#blanc"><span class="num">4</span><div><b>Contrôle blanc (45 min)</b>
         <p class="sous">Trois problèmes, sans aide, comme le jour du contrôle : tout se fait sur ton cahier, la correction s'ouvre à la fin.</p></div></a>
       <div class="carte"><div class="ligne"><b>✍️ Badge Rédacteur</b><span>${redigesComplets() >= 3 ? "🏅 obtenu !" : redigesComplets() + " / 3"}</span></div>
-        <small class="sous">Obtiens ${etoiles(3)} sur 3 problèmes : résultats justes et rédaction complète photographiée.
+        <small class="sous">Obtiens ${etoiles(3)} sur 3 problèmes : résultats justes et rédaction complète (photo ou phrase recopiée).
         Le niveau « Prêt pour le contrôle ! » demande un problème entièrement rédigé dans chaque famille.</small>
         <p><a href="#redactions">Voir mes rédactions photographiées</a></p></div>`;
   }
@@ -399,7 +464,7 @@
       t'aide à rédiger, puis te montre une rédaction modèle. Chaque famille a trois problèmes de structures différentes, et chaque problème
       existe en plusieurs versions : les nombres changent.</p>
       <div class="carte"><b>Comment gagner les étoiles</b><br>${etoiles(1)} au moins la moitié des résultats justes · ${etoiles(2)} au moins 80 % ·
-      ${etoiles(3)} au moins 80 % <b>et</b> rédaction complète : grille entièrement cochée et photo de ton cahier à chaque question.</div>`;
+      ${etoiles(3)} au moins 80 % <b>et</b> rédaction complète : grille entièrement cochée et, à chaque question, une photo de ton cahier (sur téléphone) ou ta phrase de réponse recopiée.</div>`;
     for (const f of Object.keys(FAMILLES)) {
       h += `<h2>${FAMILLES[f]}</h2>` + D.problemes.filter((p) => p.famille === f).map((p) => {
         const e = etat.pb[p.id] || {};
@@ -418,7 +483,7 @@
     const k = ((e.dernier === undefined ? -1 : e.dernier) + 1) % p.tirages.length;
     e.dernier = k; sauver();
     const t = p.tirages[k];
-    let i = 0, pts = 0, max = 0, crit = 0, critMax = 0, grillesCompletes = 0, photos = 0;
+    let i = 0, pts = 0, max = 0, crit = 0, critMax = 0, grillesCompletes = 0, photos = 0, nbTraces = 0;   // photos = traces écrites (photo ou phrase)
     const html = [];
     const entete = () => `<p><a href="#problemes">← Problèmes</a></p><h1>${p.titre}</h1><span class="sous">Version ${k + 1} sur ${p.tirages.length}</span>
         <div class="carte"><p>${t.enonce}</p>${t.figure || ""}</div>`;
@@ -565,20 +630,41 @@
 
     function etapeModele(q) {
       const div = document.createElement("div");
-      div.innerHTML = `<div class="etape">Compare avec ton cahier</div>
-        <div class="comparer"><div class="ma-photo"></div><div><div class="sous">Rédaction modèle</div><div class="modele">${q.modele}</div></div></div>
-        <p class="sous">Coche ce que tu as fait sur ton cahier :</p>
-        <div class="grille-auto">${q.criteres.map((c) => `<label><input type="checkbox"> ${esc(c)}</label>`).join("")}</div>
-        <button class="btn" id="suiv">${i + 1 < t.questions.length ? "Question suivante" : "Terminer le problème"}</button>`;
-      let photo = false;
-      div.querySelector(".ma-photo").appendChild(zonePhoto(`${id}-v${k + 1}-q${i + 1}`, `${p.titre} — version ${k + 1}, question ${i + 1}`, () => { photo = true; }));
+      const avecTrace = !!q.saisie;          // une trace écrite est demandée pour les questions qui ont un résultat
+      const tel = estTelephone();
+      div.innerHTML = `<div class="etape">Ta trace écrite</div>
+        <div class="trace"></div>
+        <div class="apres-trace" ${avecTrace ? "hidden" : ""}>
+          <div class="etape">Compare avec ton cahier</div>
+          <div class="comparer"><div class="ma-photo"></div><div><div class="sous">Rédaction modèle</div><div class="modele">${q.modele}</div></div></div>
+          <p class="sous">Coche ce que tu as fait sur ton cahier :</p>
+          <div class="grille-auto">${q.criteres.map((c) => `<label><input type="checkbox"> ${esc(c)}</label>`).join("")}</div>
+          <button class="btn" id="suiv">${i + 1 < t.questions.length ? "Question suivante" : "Terminer le problème"}</button></div>`;
+      let trace = false;
+      const montrer = (photoData) => {
+        div.querySelector(".apres-trace").hidden = false;
+        if (photoData) div.querySelector(".ma-photo").innerHTML = `<div class="sous">Ta rédaction</div><img class="photo-galerie" src="${photoData}" alt="Photo de ta rédaction">`;
+        const sansTrace = div.querySelector(".sans-trace"); if (sansTrace) sansTrace.remove();
+      };
+      const zt = div.querySelector(".trace");
+      if (avecTrace) {
+        if (tel) {
+          zt.appendChild(zonePhoto(`${id}-v${k + 1}-q${i + 1}`, `${p.titre} — version ${k + 1}, question ${i + 1}`, (data) => { trace = true; montrer(data); }));
+          zt.insertAdjacentHTML("beforeend", `<p class="sous ou">ou</p>`);
+        }
+        zt.appendChild(zonePhrase(q.saisie, (ok) => { trace = trace || ok; montrer(null); }));
+        zt.insertAdjacentHTML("beforeend", `<button class="lien sans-trace" type="button">Voir la correction sans laisser de trace (pas de 3<sup>e</sup> étoile)</button>`);
+        zt.querySelector(".sans-trace").addEventListener("click", () => montrer(null));
+      } else {
+        zt.innerHTML = `<p class="sous">Pas de résultat à recopier pour cette question : compare directement ta rédaction.</p>`;
+      }
       zone().appendChild(div);
       div.querySelector("#suiv").addEventListener("click", () => {
         const cases = div.querySelectorAll(".grille-auto input");
         const coches = Array.from(cases).filter((x) => x.checked).length;
         crit += coches; critMax += cases.length;
         if (coches === cases.length) grillesCompletes++;
-        if (photo) photos++;
+        if (avecTrace) { nbTraces++; if (trace) photos++; }
         html.push(`<div class="carte"><b>Question ${i + 1}</b><p>${q.texte}</p><div class="modele">${q.modele}</div></div>`);
         i++; afficher();
       });
@@ -587,17 +673,17 @@
     function fin() {
       const r = max ? pts / max : 0, red = critMax ? crit / critMax : 0;
       const global = 0.75 * r + 0.25 * red;
-      const nq = t.questions.length, complet = grillesCompletes === nq && photos === nq;
+      const nq = t.questions.length, complet = grillesCompletes === nq && photos === nbTraces;
       const et = r >= 0.8 ? (complet ? 3 : 2) : r >= 0.5 ? 1 : 0;
       e.meilleur = Math.max(e.meilleur || 0, global); e.etoiles = Math.max(e.etoiles || 0, et); e.fois = (e.fois || 0) + 1; sauver();
       const conseil = et === 3 ? "Bravo : problème réussi et entièrement rédigé !"
-        : r >= 0.8 ? `Résultats justes ! Pour la 3<sup>e</sup> étoile, il faut une rédaction complète : toute la grille cochée <b>et</b> une photo de ton cahier à chaque question (${photos}/${nq} photos, ${grillesCompletes}/${nq} grilles complètes).`
+        : r >= 0.8 ? `Résultats justes ! Pour la 3<sup>e</sup> étoile, il faut une rédaction complète : toute la grille cochée <b>et</b> une trace écrite à chaque question : photo de ton cahier ou phrase de réponse recopiée (${photos}/${nbTraces} traces, ${grillesCompletes}/${nq} grilles complètes).`
         : "Refais ce problème : la prochaine version aura d'autres nombres.";
       vue.innerHTML = entete() + `<div class="carte"><h2>Bilan</h2>
         <p class="score">${etoiles(et)}</p>
         <p>Résultats et rédaction guidée : <b>${Math.round(r * 100)} %</b>${jauge(r)}</p>
         <p>Ta rédaction (d'après ta grille) : <b>${Math.round(red * 100)} %</b>${jauge(red)}</p>
-        <p>Photos de ton cahier : <b>${photos} / ${nq}</b></p>
+        <p>Traces écrites (photo ou phrase) : <b>${photos} / ${nbTraces}</b></p>
         <p>${conseil}</p>
         <a class="btn" href="#probleme/${id}" id="encore">Nouvelle version</a><a class="btn second" href="#problemes">Autres problèmes</a></div>` + html.join("");
       document.getElementById("encore").addEventListener("click", (ev) => { ev.preventDefault(); probleme(id); window.scrollTo(0, 0); });
@@ -672,7 +758,7 @@
     h += `<button class="btn" id="score">Calculer ma note</button><div id="note"></div>`;
     vue.innerHTML = h;
     window.scrollTo(0, 0);
-    document.querySelectorAll("[data-pb]").forEach((el) => {
+    if (estTelephone()) document.querySelectorAll("[data-pb]").forEach((el) => {
       const [pid, k] = b.choix[+el.dataset.pb];
       el.querySelector(".photo-blanc").appendChild(zonePhoto(`blanc-${b.debut}-${pid}`, `Contrôle blanc — ${D.problemes.find((x) => x.id === pid).titre} (version ${k + 1})`, () => {}));
     });

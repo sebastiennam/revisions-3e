@@ -153,3 +153,8 @@ main a:not(.btn):not(.chap) { color: var(--accent); }
 .q-blanc { border-top: 1px dashed var(--bord); padding: 8px 0; }
 .juste-ou-pas { display: flex; gap: 10px; align-items: center; font-weight: 600; margin: 8px 0 4px; }
 .juste-ou-pas input { width: 20px; height: 20px; }
+.phrase-zone { display: flex; flex-direction: column; gap: 6px; }
+.phrase-zone textarea { font: inherit; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--bord); background: var(--carte); color: var(--texte); width: 100%; }
+.phrase-zone .btn { align-self: flex-start; }
+.trace .ou { text-align: center; margin: 4px 0; }
+.sans-trace { margin-top: 8px; font-size: 14px; }
