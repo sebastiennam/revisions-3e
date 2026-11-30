@@ -158,3 +158,27 @@ main a:not(.btn):not(.chap) { color: var(--accent); }
 .phrase-zone .btn { align-self: flex-start; }
 .trace .ou { text-align: center; margin: 4px 0; }
 .sans-trace { margin-top: 8px; font-size: 14px; }
+/* pavé mathématique */
+#pave { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; }
+#pave button { font: inherit; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.pave-mini { display: flex; justify-content: flex-end; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); pointer-events: none; }
+.pave-ouvrir { pointer-events: auto; border: 0; border-radius: 99px; padding: 10px 16px; background: var(--accent); color: var(--sur-accent);
+  font-weight: 700; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); font-size: 16px; }
+.pave-plein { background: var(--carte); border-top: 1px solid var(--bord); box-shadow: 0 -6px 18px rgba(0, 0, 0, .18);
+  padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); }
+.pave-tete { display: flex; justify-content: space-between; align-items: center; max-width: 520px; margin: 0 auto 6px; font-size: 14px; color: var(--doux); }
+.pave-tete button { border: 1px solid var(--bord); background: var(--fond); color: var(--texte); border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+.pave-grille { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; max-width: 520px; margin: 0 auto; }
+.pave-grille .k { min-height: 48px; border-radius: 10px; border: 1px solid var(--bord); background: var(--fond); color: var(--texte);
+  font-size: 21px; padding: 0; user-select: none; -webkit-user-select: none; }
+.pave-grille .k:active { transform: scale(.96); filter: brightness(.92); }
+.pave-grille .k-op { background: var(--accent-doux); color: var(--accent); font-weight: 600; }
+.pave-grille .k-eff, .pave-grille .k-nav { background: var(--grille); }
+.pave-grille .k-ok { grid-column: span 3; background: var(--accent); color: var(--sur-accent); font-weight: 700; font-size: 18px; }
+.pave-grille .var, .pave-ouvrir .var { font-size: 1.15em; }
+.pave-barre { background: var(--carte); border-top: 1px solid var(--bord); padding: 6px 6px; }
+.pave-symboles { display: flex; gap: 6px; overflow-x: auto; max-width: 520px; margin: 0 auto; scrollbar-width: none; }
+.pave-symboles button { flex: 0 0 auto; min-width: 44px; min-height: 42px; border-radius: 10px; border: 1px solid var(--bord);
+  background: var(--accent-doux); color: var(--accent); font-size: 20px; }
+@media (max-width: 360px) { .pave-grille { gap: 4px; } .pave-grille .k { min-height: 44px; font-size: 19px; } }
+@media (min-width: 900px) { .pave-plein { left: auto; right: 16px; bottom: 16px; width: 420px; border: 1px solid var(--bord); border-radius: 14px; } }

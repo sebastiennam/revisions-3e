@@ -266,7 +266,7 @@
     if (s.type === "exposant") h = `<span class="puiss">${s.base}<input inputmode="numeric" autocomplete="off" aria-label="exposant"></span>`;
     if (s.type === "scientifique") h = `<input inputmode="decimal" autocomplete="off" aria-label="premier nombre" class="court"> × 10<input inputmode="numeric" autocomplete="off" aria-label="exposant" class="exp">`;
     if (s.type === "liste") h = `<input autocomplete="off" aria-label="tes réponses" placeholder="ex. 2 ; 5"> <small class="sous">sépare les nombres par un point-virgule</small>`;
-    if (s.type === "expression") h = `<input class="long" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="ton expression" placeholder="ex. 3${s.lettre} − 5">
+    if (s.type === "expression") h = `<input class="long" data-lettre="${s.lettre}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="ton expression" placeholder="ex. 3${s.lettre} − 5">
       <small class="sous">Écris ton résultat final. Tu peux écrire les étapes avant, séparées par « = » : seul le dernier membre est corrigé. Pour « <i class="var">${s.lettre}</i> au carré », écris ${s.lettre}² ou ${s.lettre}^2.</small>`;
     return `<div class="saisie">${h}<button class="btn" data-ok>Valider</button></div>`;
   }
@@ -788,12 +788,146 @@
     if (v) v.addEventListener("click", async () => { if (confirm("Effacer toutes les photos de ce téléphone ?")) { await PHOTOS.vider(); redactions(); } });
   }
 
+
+  // ------------------------------------------------------------ pavé mathématique (facultatif)
+  // Champs de nombre, fraction, exposant, expression, trous : pavé complet qui remplace le clavier du téléphone.
+  // Phrases (zone de texte) : le clavier du téléphone reste, avec une barre de symboles juste au-dessus.
+  const PAVE = (function () {
+    const CLE_PREF = "revisions3e-pave";
+    let actif = false;
+    try { actif = localStorage.getItem(CLE_PREF) === "1"; } catch (e) { /* rien */ }
+    let cible = null;
+    const estTexte = (el) => el && ((el.tagName === "INPUT" && (!el.type || el.type === "text")) || el.tagName === "TEXTAREA") && !el.disabled && el.closest("#vue");
+    const estPhrase = (el) => el && el.tagName === "TEXTAREA";
+    const lettre = () => (cible && cible.dataset.lettre) || "x";
+    const TOUCHES = [
+      ["7"], ["8"], ["9"], ["÷", "op"], ["(", "op"], [")", "op"],
+      ["4"], ["5"], ["6"], ["×", "op"], ["LETTRE", "op"], ["²", "op"],
+      ["1"], ["2"], ["3"], ["−", "op"], ["^", "op", "puissance"], ["√", "op"],
+      ["0"], [","], ["+", "op"], ["/", "op", "fraction (a/b)"], ["=", "op"], ["⌫", "eff", "effacer"],
+      ["◀", "nav", "curseur à gauche"], ["▶", "nav", "curseur à droite"], ["⇥", "nav", "case suivante"], ["✓ Valider", "ok"],
+    ];
+    const SYMBOLES = ["²", "³", "√", "×", "÷", "−", "π", "°", "€", "≈", "≠"];
+    const el = document.createElement("div");
+    el.id = "pave";
+    el.setAttribute("role", "group");
+    el.setAttribute("aria-label", "Pavé mathématique");
+    el.hidden = true;
+    document.body.appendChild(el);
+
+    function dessiner() {
+      if (!cible) { el.hidden = true; document.body.style.paddingBottom = ""; return; }
+      el.hidden = false;
+      if (estPhrase(cible)) {
+        el.className = "pave-barre";
+        el.innerHTML = `<div class="pave-symboles">${SYMBOLES.map((t) => `<button type="button" data-k="${t}">${t}</button>`).join("")}</div>`;
+      } else if (!actif) {
+        el.className = "pave-mini";
+        el.innerHTML = `<button type="button" class="pave-ouvrir" data-k="OUVRIR">√<i class="var">x</i>&nbsp; Pavé maths</button>`;
+      } else {
+        el.className = "pave-plein";
+        el.innerHTML = `<div class="pave-tete"><span>Pavé maths</span><button type="button" data-k="FERMER">Clavier du téléphone</button></div>
+          <div class="pave-grille">${TOUCHES.map(([t, c, aria]) => {
+            const lab = t === "LETTRE" ? `<i class="var">${lettre()}</i>` : t;
+            return `<button type="button" class="k ${c ? "k-" + c : ""}" data-k="${t}" aria-label="${aria || (t === "LETTRE" ? "lettre " + lettre() : t)}">${lab}</button>`;
+          }).join("")}</div>`;
+      }
+      placer();
+    }
+    // reste visible au-dessus du clavier du téléphone (barre de symboles), et ne cache pas le champ
+    function placer() {
+      if (el.hidden) return;
+      const vv = window.visualViewport;
+      const dessous = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      el.style.bottom = dessous + "px";
+      document.body.style.paddingBottom = el.offsetHeight + 16 + "px";
+      if (cible) {
+        const bloc = cible.closest(".saisie, .phrase-zone") || cible;   // toute la zone de réponse (fraction : deux cases)
+        const r = bloc.getBoundingClientRect(), haut = el.getBoundingClientRect().top;
+        if (r.bottom > haut - 8) window.scrollBy({ top: r.bottom - haut + 24, behavior: "smooth" });
+      }
+    }
+    function clavierNatif(on) {   // le pavé complet remplace le clavier du téléphone
+      document.querySelectorAll("#vue input[type=text], #vue input:not([type])").forEach((i) => {
+        if (on) { if (i.dataset.im === undefined) i.dataset.im = i.getAttribute("inputmode") || ""; i.setAttribute("inputmode", i.dataset.im || "text"); }
+        else { if (i.dataset.im === undefined) i.dataset.im = i.getAttribute("inputmode") || ""; i.setAttribute("inputmode", "none"); }
+      });
+    }
+    function inserer(t) {
+      if (!cible) return;
+      const a = cible.selectionStart ?? cible.value.length, b = cible.selectionEnd ?? cible.value.length;
+      cible.setRangeText(t, a, b, "end");
+      cible.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    function champsVisibles() {
+      return Array.from(document.querySelectorAll("#vue input, #vue textarea")).filter((i) => estTexte(i) && i.offsetParent !== null);
+    }
+    function valider() {
+      if (!cible) return;
+      const zone = cible.closest(".saisie, .phrase-zone, .texte-trous, .carte");
+      const bouton = (cible.closest(".phrase-zone") && cible.closest(".phrase-zone").querySelector("button"))
+        || (zone && zone.querySelector("[data-ok], #ok"))
+        || (cible.closest(".texte-trous") && document.getElementById("vt"));
+      if (bouton && !bouton.disabled) bouton.click();
+      else cible.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      // réponse validée : le champ est désactivé, le pavé se range pour laisser voir la correction
+      setTimeout(() => {
+        if (cible && cible.disabled) {
+          const ret = cible.closest(".carte, .phrase-zone, .texte-trous");
+          cible = null; dessiner();
+          const r = ret && ret.querySelector(".retour, .retour-zone");
+          if (r) r.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 60);
+    }
+    function appui(k) {
+      if (k === "OUVRIR") { actif = true; try { localStorage.setItem(CLE_PREF, "1"); } catch (e) { /* rien */ } clavierNatif(false); cible && cible.blur(); setTimeout(() => cible && cible.focus({ preventScroll: true }), 30); dessiner(); return; }
+      if (k === "FERMER") { actif = false; try { localStorage.setItem(CLE_PREF, "0"); } catch (e) { /* rien */ } clavierNatif(true); if (cible) { cible.blur(); setTimeout(() => cible && cible.focus(), 30); } dessiner(); return; }
+      if (!cible) return;
+      if (k === "⌫") {
+        const a = cible.selectionStart, b = cible.selectionEnd;
+        if (a !== b) cible.setRangeText("", a, b, "end");
+        else if (a > 0) cible.setRangeText("", a - 1, a, "end");
+        cible.dispatchEvent(new Event("input", { bubbles: true }));
+      } else if (k === "◀" || k === "▶") {
+        const pos = Math.max(0, Math.min(cible.value.length, cible.selectionStart + (k === "◀" ? -1 : 1)));
+        cible.setSelectionRange(pos, pos);
+      } else if (k === "⇥") {
+        const ch = champsVisibles(), j = ch.indexOf(cible);
+        if (j >= 0 && ch[j + 1]) { ch[j + 1].focus(); }
+      } else if (k === "✓ Valider") {
+        valider();
+      } else if (k === "LETTRE") inserer(lettre());
+      else inserer(k);
+    }
+    // les touches ne prennent pas le focus : le curseur reste dans le champ
+    for (const t of ["pointerdown", "mousedown"])   // pas touchstart : il annulerait le clic au doigt
+      el.addEventListener(t, (ev) => { if (ev.target.closest("button")) ev.preventDefault(); }, { passive: false });
+    el.addEventListener("click", () => { if (cible && document.activeElement !== cible) cible.focus({ preventScroll: true }); }, true);
+    el.addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (b) appui(b.dataset.k); });
+    document.addEventListener("focusin", (ev) => {
+      if (!estTexte(ev.target)) return;
+      cible = ev.target;
+      if (actif && !estPhrase(cible)) cible.setAttribute("inputmode", "none");
+      dessiner();
+    });
+    document.addEventListener("focusout", () => {
+      setTimeout(() => {
+        const a = document.activeElement;
+        if (!estTexte(a)) { cible = null; dessiner(); }
+      }, 120);
+    });
+    if (window.visualViewport) { visualViewport.addEventListener("resize", placer); visualViewport.addEventListener("scroll", placer); }
+    return { fermer: () => { cible = null; dessiner(); } };
+  })();
+
   // ------------------------------------------------------------ routage
   const CHRONOS = [];
   function arreterChronos() { while (CHRONOS.length) clearInterval(CHRONOS.pop()); }
   function route() {
     const [v, arg] = (location.hash.slice(1) || "accueil").split("/");
     arreterChronos();
+    PAVE.fermer();
     const vues = { accueil, themes, problemes, echauffement, blanc, redactions, theme: () => serieTheme(arg), probleme: () => probleme(arg) };
     (vues[v] || accueil)();
     vue.focus({ preventScroll: true });
