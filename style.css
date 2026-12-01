@@ -75,6 +75,7 @@ svg.fig .grille { stroke: var(--grille); stroke-width: 1; }
 svg.fig .courbe { stroke: var(--courbe); stroke-width: 3; fill: none; }
 table.donnees { border-collapse: collapse; margin: 10px 0; font-size: 15px; display: block; overflow-x: auto; }
 table.donnees th, table.donnees td { border: 1px solid var(--bord); padding: 4px 8px; text-align: center; white-space: nowrap; }
+table.donnees td { min-width: 3em; }
 .frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; font-size: .9em;
   line-height: 1.1; margin: 0 2px; }
 .frac > span:first-child { border-bottom: 1.5px solid currentColor; padding: 0 2px; }

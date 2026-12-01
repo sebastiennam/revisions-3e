@@ -434,8 +434,8 @@
         <p class="sous">Des problèmes comme au contrôle : tu cherches sur ta feuille, le site vérifie et t'aide à rédiger.</p></div></a>
       <a class="carte chap entree" href="#themes"><span class="num">3</span><div><b>Exercices par thème</b>
         <p class="sous">Le programme de révision, compétence par compétence, avec tes étoiles.</p></div></a>
-      <a class="carte chap entree" href="#blanc"><span class="num">4</span><div><b>Contrôle blanc (45 min)</b>
-        <p class="sous">Trois problèmes, sans aide, comme le jour du contrôle : tout se fait sur ton cahier, la correction s'ouvre à la fin.</p></div></a>
+      <a class="carte chap entree" href="#blanc"><span class="num">4</span><div><b>Contrôle blanc (55 min)</b>
+        <p class="sous">Six automatismes puis trois problèmes, sans aide, comme le jour du contrôle : tout se fait sur ton cahier, la correction s'ouvre à la fin.</p></div></a>
       <div class="carte"><div class="ligne"><b>✍️ Badge Rédacteur</b><span>${redigesComplets() >= 3 ? "🏅 obtenu !" : redigesComplets() + " / 3"}</span></div>
         <small class="sous">Obtiens ${etoiles(3)} sur 3 problèmes : résultats justes et rédaction complète (photo ou phrase recopiée).
         Le niveau « Prêt pour le contrôle ! » demande un problème entièrement rédigé dans chaque famille.</small>
@@ -694,14 +694,25 @@
   }
 
   // ------------------------------------------------------------ contrôle blanc
-  const DUREE_BLANC = 45 * 60;
+  // automatismes (sans QCM, réponses sur le cahier) puis problèmes, comme au contrôle commun (enseignant, 2026-12-01)
+  const DUREE_BLANC = 55 * 60, PTS_AUTO = 6, PTS_PB = 14;
+  function tirerAutosBlanc() {
+    const ctrl = toutesComp().filter((c) => c.chap.groupe === "controle");
+    const fond = toutesComp().filter((c) => c.chap.groupe === "fondamentaux");
+    const ouverte = (c) => (D.questions[c.id] || []).some((q) => q.saisie.type !== "choix");
+    return melange(melange(ctrl.filter(ouverte)).slice(0, 4).concat(melange(fond.filter(ouverte)).slice(0, 2))).map((c) => {
+      const pool = D.questions[c.id].map((q, j) => [q, j]).filter(([q]) => q.saisie.type !== "choix");
+      return [c.id, hasard(pool)[1]];
+    });
+  }
+  const autoBlanc = ([cid, j]) => D.questions[cid][j];
   function blanc() {
     const b = etat.blanc;
     if (b && !b.fini) return blancSujet();
     if (b && b.fini) return finBlanc();
     vue.innerHTML = `<p><a href="#accueil">← Accueil</a></p><h1>Contrôle blanc</h1>
-      <div class="carte"><p>Tu vas recevoir <b>trois problèmes</b> (un de chaque famille), comme au contrôle commun.</p>
-      <ul><li>Tu as <b>45 minutes</b>. Le chronomètre tourne même si tu quittes la page.</li>
+      <div class="carte"><p>Comme au contrôle commun : <b>partie 1, six automatismes</b> (sans calculatrice, 6 points), puis <b>partie 2, trois problèmes</b> (un de chaque famille, 14 points).</p>
+      <ul><li>Tu as <b>55 minutes</b> en tout : environ 10 minutes pour les automatismes, 45 minutes pour les problèmes. Le chronomètre tourne même si tu quittes la page.</li>
       <li>Il n'y a <b>ni aide ni saisie</b> : tout se rédige sur ton cahier.</li>
       <li>À la fin, la correction s'ouvre : tu compares, tu photographies ta copie et tu notes ta réussite.</li></ul>
       <button class="btn" id="go">Commencer le contrôle blanc</button></div>` + historiqueBlancs();
@@ -710,7 +721,7 @@
         const pb = hasard(D.problemes.filter((p) => p.famille === f));
         return [pb.id, Math.floor(Math.random() * pb.tirages.length)];
       });
-      etat.blanc = { debut: Date.now(), choix, fini: false }; sauver();
+      etat.blanc = { debut: Date.now(), autos: tirerAutosBlanc(), choix, fini: false }; sauver();
       blancSujet();
     });
   }
@@ -723,7 +734,11 @@
   function blancSujet() {
     const b = etat.blanc;
     const restant = () => Math.max(0, DUREE_BLANC - Math.floor((Date.now() - b.debut) / 1000));
-    let h = `<div class="chrono" id="chrono"></div><h1>Contrôle blanc</h1><p class="sous">Rédige tout sur ton cahier. Écris le titre de chaque problème.</p>`;
+    let h = `<div class="chrono" id="chrono"></div><h1>Contrôle blanc</h1><p class="sous">Rédige tout sur ton cahier. Écris le numéro de chaque automatisme et le titre de chaque problème.</p>`;
+    h += `<h2>Partie 1 : automatismes (sans calculatrice)</h2><div class="carte">` + (b.autos || []).map((a, j) => {
+      const q = autoBlanc(a);
+      return `<div class="q-blanc"><b>Automatisme ${j + 1}.</b> ${q.figure ? `<div class="figure">${q.figure}</div>` : ""}<p>${q.enonce}</p></div>`;
+    }).join("") + `</div><h2>Partie 2 : problèmes</h2>`;
     b.choix.forEach(([pid, k], n) => {
       const pb = D.problemes.find((x) => x.id === pid), t = pb.tirages[k];
       h += `<div class="carte"><h2>Problème ${n + 1} : ${pb.titre}</h2><p>${t.enonce}</p>${t.figure || ""}` +
@@ -748,6 +763,11 @@
     arreterChronos();
     const b = etat.blanc; b.fini = true; sauver();
     let h = `<h1>Correction du contrôle blanc</h1><p class="sous">Pour chaque question, compare avec ton cahier : coche si ton résultat est juste, puis coche la grille de rédaction.</p>`;
+    h += `<h2>Partie 1 : automatismes</h2><div class="carte">` + (b.autos || []).map((a, j) => {
+      const q = autoBlanc(a);
+      return `<div class="q-blanc"><b>Automatisme ${j + 1}.</b> ${q.enonce}<div class="modele">Réponse : <b>${attendu(q.saisie)}</b><br>${q.correction}</div>
+        <label class="juste-ou-pas"><input type="checkbox" class="res-auto"> Ma réponse est juste</label></div>`;
+    }).join("") + `</div><h2>Partie 2 : problèmes</h2>`;
     b.choix.forEach(([pid, k], n) => {
       const pb = D.problemes.find((x) => x.id === pid), t = pb.tirages[k];
       h += `<div class="carte" data-pb="${n}"><h2>Problème ${n + 1} : ${pb.titre}</h2><div class="photo-blanc"></div>` + t.questions.map((q, j) =>
@@ -765,11 +785,15 @@
     document.getElementById("score").addEventListener("click", () => {
       const res = document.querySelectorAll(".res"), crit = document.querySelectorAll(".crit");
       const r = Array.from(res).filter((x) => x.checked).length / res.length, c = Array.from(crit).filter((x) => x.checked).length / crit.length;
-      const score = Math.round(100 * (0.6 * r + 0.4 * c));
+      const au = document.querySelectorAll(".res-auto"), na = Array.from(au).filter((x) => x.checked).length;
+      const npb = PTS_PB * (0.6 * r + 0.4 * c);
+      const note = au.length ? Math.round(2 * (na * PTS_AUTO / au.length + npb)) / 2 : null;   // sur 20, au demi-point
+      const score = note === null ? Math.round(100 * (0.6 * r + 0.4 * c)) : Math.round(5 * note);
       (etat.blancs = etat.blancs || []).push({ date: new Date().toISOString(), score });
       delete etat.blanc; sauver();
-      document.getElementById("note").innerHTML = `<div class="carte"><p class="score">${score} %</p>
-        <p>Résultats justes : ${Math.round(r * 100)} % · Rédaction : ${Math.round(c * 100)} %</p>
+      document.getElementById("note").innerHTML = `<div class="carte"><p class="score">${note === null ? score + " %" : String(note).replace(".", ",") + " / 20"}</p>
+        ${note === null ? "" : `<p>Automatismes : ${na} / ${au.length} · Problèmes : ${String(Math.round(2 * npb) / 2).replace(".", ",")} / ${PTS_PB}</p>`}
+        <p>Problèmes — résultats justes : ${Math.round(r * 100)} % · Rédaction : ${Math.round(c * 100)} %</p>
         <p>${score >= 80 ? "Excellent : tu es prêt !" : score >= 50 ? "Bien. Reprends les questions ratées avec les problèmes guidés." : "Entraîne-toi encore sur les problèmes guidés, puis refais un contrôle blanc."}</p>
         <a class="btn" href="#accueil">Accueil</a><a class="btn second" href="#problemes">Problèmes guidés</a></div>`;
       document.getElementById("score").remove();
